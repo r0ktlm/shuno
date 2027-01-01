@@ -19,3 +19,12 @@ Every deviation from or concrete clarification of `SHUNO_PLAN.md` is recorded he
    - `reactivecircus/android-emulator-runner` v2.38.0 (`a421e43855164a8197daf9d8d40fe71c6996bb0d`)
    - `softprops/action-gh-release` v3.1.1 (`4b16ca36ffa01f3b44351ceb81325d21f48602d5`)
 4. **License:** Added official GNU GPL v3.0 text (`GPL-3.0-or-later` per section 17).
+
+---
+
+## 2027-01-01 — Step 4: `compileSdk = 37.1` & UniFFI 0.33 Config
+
+1. **Raised `compileSdk` to `37.1` (keeping `targetSdk = 36`):** Compose BOM `2026.12.00` (`androidx.compose.*:1.13.1`) requires `compileSdk >= 37.1` in its AAR metadata, as anticipated in Section 3. Installed `platforms;android-37.1` in CI while keeping `targetSdk = 36`.
+2. **UniFFI 0.33 config schema:** Used `[defaults.bindings.kotlin]` in `rust/shuno-ffi/uniffi.toml` per UniFFI 0.33's global config format so Kotlin bindings are emitted into `app.shuno.voice.ffi`.
+3. **16 KB page alignment:** Passed `-C link-arg=-Wl,-z,max-page-size=16384` in `scripts/build-rust.sh` and verified every `LOAD` segment of `libshuno.so` and JNA's `libjnidispatch.so` inside the QA APK is `>= 0x4000`.
+
