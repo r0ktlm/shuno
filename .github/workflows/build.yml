@@ -186,7 +186,10 @@ jobs:
       - name: Verify 16 KB page alignment for all .so files inside QA APK (libshuno + JNA)
         run: |
           set -euo pipefail
-          READELF="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-readelf -type f | head -n 1)"
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          if [[ ! -x "$READELF" ]]; then
+            READELF="$(command -v readelf)"
+          fi
           TMPDIR="$(mktemp -d)"
           unzip -q -o android/app/build/outputs/apk/qa/app-qa.apk "lib/*" -d "$TMPDIR"
           python3 - "$READELF" "$TMPDIR" <<'PYEOF'

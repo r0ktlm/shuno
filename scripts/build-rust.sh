@@ -22,16 +22,21 @@ echo "[build-rust] Generating UniFFI Kotlin bindings..."
 cargo run --release -p uniffi-bindgen -- generate \
   --library target/aarch64-linux-android/release/libshuno.so \
   --language kotlin \
+  --no-format \
   --config shuno-ffi/uniffi.toml \
   --out-dir "$KOTLIN_OUT"
 
-# Find NDK llvm-readelf for 16 KB page alignment verification
+echo "[build-rust] Generated Kotlin files:"
+find "$KOTLIN_OUT/app/shuno/voice/ffi" -name '*.kt' -print
+
+# Find NDK llvm-readelf (may be a symlink to llvm-readobj in NDK 28+)
 READELF=""
-if [[ -n "${ANDROID_NDK_HOME:-}" ]]; then
-  READELF="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-readelf -type f | head -n 1 || true)"
-fi
-if [[ -z "$READELF" && -n "${ANDROID_HOME:-}" ]]; then
-  READELF="$(find "$ANDROID_HOME/ndk" -name llvm-readelf -type f | head -n 1 || true)"
+if [[ -n "${ANDROID_NDK_HOME:-}" && -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" ]]; then
+  READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+elif [[ -n "${ANDROID_NDK_HOME:-}" ]]; then
+  READELF="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-readelf \( -type f -o -type l \) | head -n 1 || true)"
+elif command -v readelf >/dev/null 2>&1; then
+  READELF="$(command -v readelf)"
 fi
 
 if [[ -z "$READELF" ]]; then
