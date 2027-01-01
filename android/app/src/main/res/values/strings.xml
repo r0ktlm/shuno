@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Shuno</string>
+    <string name="accessibility_description">Finds where the keyboard is so the floating button moves above it, and inserts your dictated words into the focused text box. Never saves or sends screen content.</string>
 </resources>

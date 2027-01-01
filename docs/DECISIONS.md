@@ -29,3 +29,10 @@ Every deviation from or concrete clarification of `SHUNO_PLAN.md` is recorded he
 3. **16 KB page alignment:** Passed `-C link-arg=-Wl,-z,max-page-size=16384` in `scripts/build-rust.sh` and verified every `LOAD` segment of `libshuno.so` and JNA's `libjnidispatch.so` inside the QA APK is `>= 0x4000`.
 4. **In-app GitHub Release updater (owner request):** Will add a manual, user-triggered in-app updater in Settings → About Shuno (`REQUEST_INSTALL_PACKAGES` + `FileProvider`) that checks `releases/latest` on `r0ktlm/shuno`, verifies the APK's SHA-256 checksum, downloads the APK, and launches Android's in-place installer without needing to visit GitHub manually. No background network calls are made unless the user taps "Check for updates".
 
+---
+
+## 2027-01-01 — Steps 6–7 Combined Phone-Test Batch (Owner Approved)
+
+1. **Combined Steps 6 and 7 into a single QA APK:** Per the owner's request to minimize separate APK installs and token overhead while still verifying critical hardware/OS features on a real phone, Steps 6 (Room DB, screen-off `RecordingService`, crash recovery) and 7 (floating button, `ShunoAccessibilityService`, keyboard avoidance, `TextInserter`) are delivered together in `0.1.0-step7`.
+
+
