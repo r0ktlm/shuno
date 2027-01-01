@@ -67,6 +67,7 @@ class BubbleService : Service() {
     private var activeMode = "smart"
 
     private var recorder: MicRecorder? = null
+    private var isDictating = false
     private var liveConsumerJob: Job? = null
     private var timerJob: Job? = null
     private var idleFadeJob: Job? = null
@@ -160,12 +161,12 @@ class BubbleService : Service() {
         )
         bubbleView = view
 
+        val (initW, initH) = view.desiredSizePx()
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            initW,
+            initH,
             windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -202,7 +203,7 @@ class BubbleService : Service() {
                     }
                     val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
                     val hide = env.isPasswordFocused || km.isKeyguardLocked
-                    bubbleView?.visibility = if (hide && recorder == null) android.view.View.GONE else android.view.View.VISIBLE
+                    bubbleView?.visibility = if (hide && !isDictating) android.view.View.GONE else android.view.View.VISIBLE
                     updatePosition(immediate = false)
                 }
         }
@@ -225,8 +226,7 @@ class BubbleService : Service() {
         val kbMargin = (12 * dm.density).toInt()
         val safe = safeArea()
 
-        val w = if (view.measuredWidth > 0) view.measuredWidth else (56 * dm.density).toInt()
-        val h = if (view.measuredHeight > 0) view.measuredHeight else (56 * dm.density).toInt()
+        val (w, h) = view.desiredSizePx()
 
         val userBox = BubblePositioner.boxFromNormalized(
             sideRight = savedSideRight,
@@ -246,7 +246,9 @@ class BubbleService : Service() {
             fallbackTop55Only = !usingAccessibilityOverlay,
         )
 
-        if (params.x != target.x || params.y != target.y || immediate) {
+        if (params.x != target.x || params.y != target.y || params.width != w || params.height != h || immediate) {
+            params.width = w
+            params.height = h
             params.x = target.x
             params.y = target.y
             if (view.isAttachedToWindow) {
@@ -297,7 +299,8 @@ class BubbleService : Service() {
     }
 
     private fun startDictation() {
-        if (recorder != null) return
+        if (isDictating || recorder != null) return
+        isDictating = true
         val app = application as ShunoApp
         resetStateJob?.cancel()
         idleFadeJob?.cancel()
@@ -307,11 +310,14 @@ class BubbleService : Service() {
         elapsedSeconds = 0
         silentSeconds = 0
 
-        val view = bubbleView ?: return
+        val view = bubbleView ?: run {
+            isDictating = false
+            return
+        }
         view.idleFaded = false
         view.state = BubbleUiState.Listening(0, 0f, "")
         view.startAnimationLoop()
-        view.post { updatePosition(immediate = true) }
+        updatePosition(immediate = true)
 
         scope.launch {
             try {
@@ -328,9 +334,12 @@ class BubbleService : Service() {
                     testInfoStore = app.testInfoStore,
                     onLevel = { lvl ->
                         if (lvl > 0.04f) silentSeconds = 0
-                        val cur = bubbleView?.state
-                        if (cur is BubbleUiState.Listening) {
-                            bubbleView?.state = cur.copy(level = lvl)
+                        // Always marshal View updates onto Main thread (never touch View from mic capture thread!)
+                        scope.launch(Dispatchers.Main.immediate) {
+                            val cur = bubbleView?.state
+                            if (cur is BubbleUiState.Listening) {
+                                bubbleView?.state = cur.copy(level = lvl)
+                            }
                         }
                     },
                 )
@@ -388,6 +397,7 @@ class BubbleService : Service() {
                 }
             } catch (t: Throwable) {
                 app.testInfoStore.recordLastError("bubble_start", t)
+                isDictating = false
                 cleanupWorkAudio()
                 showTemporaryMessage("মাইক্রোফোন চালু হয়নি")
             }
@@ -397,6 +407,7 @@ class BubbleService : Service() {
     private fun cancelDictation() {
         val mic = recorder
         recorder = null
+        isDictating = false
         timerJob?.cancel()
         timerJob = null
         scope.launch {
@@ -411,12 +422,13 @@ class BubbleService : Service() {
     private fun stopDictationAndInsert() {
         val mic = recorder ?: return
         recorder = null
+        isDictating = false
         timerJob?.cancel()
         timerJob = null
         vibrateLight()
 
         bubbleView?.state = BubbleUiState.Working("লিখছি…")
-        bubbleView?.post { updatePosition(immediate = true) }
+        updatePosition(immediate = true)
 
         val app = application as ShunoApp
         scope.launch {

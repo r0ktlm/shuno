@@ -51,10 +51,40 @@ class BubbleView(
 
     var state: BubbleUiState = BubbleUiState.Ready
         set(value) {
+            val prev = field
             field = value
-            requestLayout()
+            val sizeChanged = prev::class != value::class ||
+                (prev is BubbleUiState.Listening && value is BubbleUiState.Listening &&
+                    prev.draft.isNotBlank() != value.draft.isNotBlank()) ||
+                (prev is BubbleUiState.Message && value is BubbleUiState.Message &&
+                    prev.text != value.text)
+            if (sizeChanged) {
+                requestLayout()
+            }
             invalidate()
         }
+
+    fun desiredSizePx(s: BubbleUiState = state): Pair<Int, Int> {
+        val touchMin = dp(56f).toInt()
+        return when (s) {
+            is BubbleUiState.Ready, is BubbleUiState.Done -> {
+                val sz = maxOf(touchMin, dp(circleSizeDp + 10f).toInt())
+                sz to sz
+            }
+            is BubbleUiState.Listening -> {
+                val w = dp(280f).toInt()
+                val h = if (s.draft.isNotBlank()) dp(96f).toInt() else dp(58f).toInt()
+                w to h
+            }
+            is BubbleUiState.Working -> dp(170f).toInt() to dp(58f).toInt()
+            is BubbleUiState.Undo -> dp(132f).toInt() to dp(58f).toInt()
+            is BubbleUiState.Message -> {
+                val textW = textPaint.measureText(s.text)
+                val w = (textW + dp(40f)).coerceIn(dp(140f), dp(280f)).toInt()
+                w to dp(58f).toInt()
+            }
+        }
+    }
 
     var circleSizeDp: Float = 46f
         set(value) {
@@ -170,29 +200,8 @@ class BubbleView(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val touchMin = dp(56f).toInt()
-        when (val s = state) {
-            is BubbleUiState.Ready, is BubbleUiState.Done -> {
-                val sz = maxOf(touchMin, dp(circleSizeDp + 10f).toInt())
-                setMeasuredDimension(sz, sz)
-            }
-            is BubbleUiState.Listening -> {
-                val w = dp(280f).toInt()
-                val h = if (s.draft.isNotBlank()) dp(96f).toInt() else dp(58f).toInt()
-                setMeasuredDimension(w, h)
-            }
-            is BubbleUiState.Working -> {
-                setMeasuredDimension(dp(170f).toInt(), dp(58f).toInt())
-            }
-            is BubbleUiState.Undo -> {
-                setMeasuredDimension(dp(132f).toInt(), dp(58f).toInt())
-            }
-            is BubbleUiState.Message -> {
-                val textW = textPaint.measureText(s.text)
-                val w = (textW + dp(40f)).coerceIn(dp(140f), dp(280f)).toInt()
-                setMeasuredDimension(w, dp(58f).toInt())
-            }
-        }
+        val (w, h) = desiredSizePx(state)
+        setMeasuredDimension(w, h)
     }
 
     override fun onDraw(canvas: Canvas) {

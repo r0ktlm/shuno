@@ -17,8 +17,8 @@ android {
         applicationId = "app.shuno.voice"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.1.0-step7"
+        versionCode = 4
+        versionName = "0.1.0-step7b"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
