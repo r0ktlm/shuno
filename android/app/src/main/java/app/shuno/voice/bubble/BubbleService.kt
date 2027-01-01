@@ -64,7 +64,9 @@ class BubbleService : Service() {
 
     private var savedSideRight = true
     private var savedYFraction = 0.45f
-    private var activeMode = "smart"
+    private var activeMode = "bn"
+    private var vibrateEnabled = true
+    private var showOnlyWithKeyboard = false
 
     private var recorder: MicRecorder? = null
     private var isDictating = false
@@ -119,10 +121,31 @@ class BubbleService : Service() {
             savedSideRight = settings.bubbleSideRight
             savedYFraction = settings.bubbleYFraction
             activeMode = settings.languageMode
+            vibrateEnabled = settings.vibrateEnabled
+            showOnlyWithKeyboard = settings.bubbleShowMode == "keyboard_only"
             app.settingsStore.setBubbleEnabled(true)
 
             attachBubbleWindow()
+            bubbleView?.circleSizeDp = when (settings.bubbleSize) {
+                "small" -> 40f
+                "large" -> 54f
+                else -> 46f
+            }
             observeEnvironment()
+            // Live-apply bubble settings when changed in Settings -> Floating button (S2)
+            launch {
+                app.settingsStore.settingsFlow.collect { s ->
+                    vibrateEnabled = s.vibrateEnabled
+                    showOnlyWithKeyboard = s.bubbleShowMode == "keyboard_only"
+                    activeMode = s.languageMode
+                    bubbleView?.circleSizeDp = when (s.bubbleSize) {
+                        "small" -> 40f
+                        "large" -> 54f
+                        else -> 46f
+                    }
+                    updatePosition(immediate = true)
+                }
+            }
         }
     }
 
@@ -202,7 +225,8 @@ class BubbleService : Service() {
                         attachBubbleWindow()
                     }
                     val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                    val hide = env.isPasswordFocused || km.isKeyguardLocked
+                    val kbHidden = showOnlyWithKeyboard && env.imeBox == null
+                    val hide = env.isPasswordFocused || km.isKeyguardLocked || kbHidden
                     bubbleView?.visibility = if (hide && !isDictating) android.view.View.GONE else android.view.View.VISIBLE
                     updatePosition(immediate = false)
                 }
@@ -461,16 +485,12 @@ class BubbleService : Service() {
 
                 when (result) {
                     is InsertResult.Inserted -> {
-                        lastInsertedChunk = result.insertedText
+                        lastInsertedChunk = null
                         bubbleView?.stopAnimationLoop()
                         bubbleView?.state = BubbleUiState.Done
-                        bubbleView?.post { updatePosition(immediate = true) }
+                        updatePosition(immediate = true)
                         resetStateJob = launch {
-                            delay(1000L)
-                            bubbleView?.state = BubbleUiState.Undo("ফেরত নাও")
-                            bubbleView?.post { updatePosition(immediate = true) }
-                            delay(4000L)
-                            lastInsertedChunk = null
+                            delay(900L)
                             resetToReady()
                         }
                     }
@@ -571,6 +591,7 @@ class BubbleService : Service() {
     }
 
     private fun vibrateLight() {
+        if (!vibrateEnabled) return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager

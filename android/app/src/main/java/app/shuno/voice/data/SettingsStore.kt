@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.map
 private val Context.shunoDataStore by preferencesDataStore(name = "shuno_settings")
 
 data class ShunoSettings(
-    val languageMode: String = "smart", // smart | bn | en | <code>
+    val languageMode: String = "bn", // bn (default) | smart | en | <code>
     val liveTextEnabled: Boolean = true,
     val keepAudioAfterTranscribe: Boolean = true,
     val numberStyle: String = "as_heard", // as_heard | bangla | english
@@ -35,7 +35,7 @@ class SettingsStore(private val context: Context) {
 
     val settingsFlow: Flow<ShunoSettings> = context.shunoDataStore.data.map { p ->
         ShunoSettings(
-            languageMode = p[KEY_LANG_MODE] ?: "smart",
+            languageMode = p[KEY_LANG_MODE] ?: "bn",
             liveTextEnabled = p[KEY_LIVE_TEXT] ?: true,
             keepAudioAfterTranscribe = p[KEY_KEEP_AUDIO] ?: true,
             numberStyle = p[KEY_NUMBER_STYLE] ?: "as_heard",
@@ -72,6 +72,46 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setLiveTextEnabled(enabled: Boolean) {
         context.shunoDataStore.edit { it[KEY_LIVE_TEXT] = enabled }
+    }
+
+    suspend fun setKeepAudio(keep: Boolean) {
+        context.shunoDataStore.edit { it[KEY_KEEP_AUDIO] = keep }
+    }
+
+    suspend fun setNumberStyle(style: String) {
+        context.shunoDataStore.edit { it[KEY_NUMBER_STYLE] = style }
+    }
+
+    suspend fun setBubbleSize(size: String) {
+        context.shunoDataStore.edit { it[KEY_BUBBLE_SIZE] = size }
+    }
+
+    suspend fun setBubbleShowMode(mode: String) {
+        context.shunoDataStore.edit { it[KEY_BUBBLE_SHOW_MODE] = mode }
+    }
+
+    suspend fun setSilenceAutoStopSecs(secs: Int) {
+        context.shunoDataStore.edit { it[KEY_SILENCE_STOP] = secs }
+    }
+
+    suspend fun setVibrateEnabled(enabled: Boolean) {
+        context.shunoDataStore.edit { it[KEY_VIBRATE] = enabled }
+    }
+
+    suspend fun setSaveTypingHistory(enabled: Boolean) {
+        context.shunoDataStore.edit { it[KEY_SAVE_TYPING] = enabled }
+    }
+
+    suspend fun setAppLanguage(lang: String) {
+        context.shunoDataStore.edit { it[KEY_APP_LANG] = lang }
+    }
+
+    suspend fun setThemeMode(mode: String) {
+        context.shunoDataStore.edit { it[KEY_THEME] = mode }
+    }
+
+    suspend fun setOnboardingDone(done: Boolean) {
+        context.shunoDataStore.edit { it[KEY_ONBOARDING_DONE] = done }
     }
 
     companion object {

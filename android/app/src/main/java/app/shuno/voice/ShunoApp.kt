@@ -21,6 +21,8 @@ class ShunoApp : Application() {
         private set
     lateinit var settingsStore: SettingsStore
         private set
+    lateinit var languageCatalog: app.shuno.voice.core.LanguageCatalog
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -31,6 +33,7 @@ class ShunoApp : Application() {
         database = ShunoDatabase.build(this)
         repository = TranscriptRepository(database.shunoDao())
         settingsStore = SettingsStore(this)
+        languageCatalog = app.shuno.voice.core.LanguageCatalog(this, modelStore, database.shunoDao())
     }
 
     override fun onTrimMemory(level: Int) {

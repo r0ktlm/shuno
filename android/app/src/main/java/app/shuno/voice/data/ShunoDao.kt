@@ -80,6 +80,12 @@ interface ShunoDao {
     @Query("SELECT * FROM paragraphs WHERE transcriptId = :transcriptId ORDER BY position ASC")
     suspend fun getParagraphs(transcriptId: Long): List<ParagraphEntity>
 
+    @Query("UPDATE paragraphs SET text = :text, wordsJson = :wordsJson WHERE id = :id")
+    suspend fun updateParagraphTextAndWords(id: Long, text: String, wordsJson: String)
+
+    @Query("UPDATE paragraphs SET speaker = :speaker WHERE id = :id")
+    suspend fun updateParagraphSpeaker(id: Long, speaker: String?)
+
     @Transaction
     suspend fun replaceTranscriptContent(
         transcriptId: Long,

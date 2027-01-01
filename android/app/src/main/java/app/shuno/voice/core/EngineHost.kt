@@ -5,6 +5,8 @@ import app.shuno.voice.ffi.Engine
 import app.shuno.voice.ffi.LanguageMode
 import app.shuno.voice.ffi.LiveSession
 import app.shuno.voice.ffi.LiveUpdate
+import app.shuno.voice.ffi.NumberStyle
+import app.shuno.voice.ffi.ReplacementRule
 import app.shuno.voice.ffi.WordOut
 import app.shuno.voice.ffi.engineVersion
 import kotlinx.coroutines.CoroutineScope
@@ -136,6 +138,22 @@ class EngineHost(
     fun unloadModels() {
         cancelIdleUnload()
         engine?.unloadModels()
+    }
+
+    suspend fun applyCleaningOptions(
+        numberStyle: String,
+        replacements: List<Pair<String, String>>,
+    ) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val eng = engine ?: return@withLock
+            val style = when (numberStyle) {
+                "bangla" -> NumberStyle.BANGLA_DIGITS
+                "english" -> NumberStyle.ENGLISH_DIGITS
+                else -> NumberStyle.AS_HEARD
+            }
+            eng.setNumberStyle(style)
+            eng.setReplacements(replacements.map { (f, t) -> ReplacementRule(f, t) })
+        }
     }
 
     private fun cancelIdleUnload() {

@@ -35,4 +35,13 @@ Every deviation from or concrete clarification of `SHUNO_PLAN.md` is recorded he
 
 1. **Combined Steps 6 and 7 into a single QA APK:** Per the owner's request to minimize separate APK installs and token overhead while still verifying critical hardware/OS features on a real phone, Steps 6 (Room DB, screen-off `RecordingService`, crash recovery) and 7 (floating button, `ShunoAccessibilityService`, keyboard avoidance, `TextInserter`) are delivered together in `0.1.0-step7`.
 
+---
+
+## 2027-01-01 — Owner UX Preferences (Before Full UI Build, Steps 8–14)
+
+1. **Default language mode set to Bangla (`bn`):** Owner requested Bangla as the default language mode (while keeping Smart: বাংলা + English and English selectable in onboarding, recording, import, and floating button menu).
+2. **Removed post-insert "ফেরত নাও" (Undo) pill on floating button:** Owner found the 4-second Undo pill distracting after inserting text; after insertion, the floating button now shows the 1-second green tick (`Done`) and returns directly to the idle circle.
+3. **Automated `qa-latest` GitHub Pre-release:** Every green build on `main` publishes `shuno-qa-latest.apk` + `.sha256` directly to GitHub Releases so the owner can update in one tap via Shuno's in-app updater without `.zip` files.
+
+
 
