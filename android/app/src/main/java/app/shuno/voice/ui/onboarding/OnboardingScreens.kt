@@ -862,6 +862,7 @@ fun TryItScreen(
     onComplete: () -> Unit,
 ) {
     val c = LocalShunoColors.current
+    val isBn = LocalIsBangla.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -884,9 +885,8 @@ fun TryItScreen(
     }
 
     fun startTry() {
-        val isBnNow = context.resources.configuration.locales[0].language == "bn"
         if (!app.modelStore.isModeReady(selectedMode)) {
-            finalResult = if (isBnNow) {
+            finalResult = if (isBn) {
                 "আগে ভাষা ডাউনলোড করতে হবে (পিছনে গিয়ে ডাউনলোড করো অথবা সেটিংস → ভাষা)।"
             } else {
                 "Please download the language pack first (go back or open Settings → Languages)."
