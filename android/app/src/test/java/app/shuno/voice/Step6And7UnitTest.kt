@@ -59,6 +59,7 @@ class Step6And7UnitTest {
         assertEquals("হ্যালো" to 6, undone)
 
         // Undo must refuse if user edited text after insertion
-        assertNull(TextInserter.buildUndoText("হ্যালো বন্ধু!", 12, append.insertedChunk))
+        val edited = "হ্যালো বন্ধু!"
+        assertNull(TextInserter.buildUndoText(edited, edited.length, append.insertedChunk))
     }
 }
