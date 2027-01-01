@@ -53,11 +53,11 @@ import androidx.core.content.ContextCompat
 import app.shuno.voice.BuildConfig
 import app.shuno.voice.ShunoApp
 import app.shuno.voice.bubble.BubbleService
-import app.shuno.voice.bubble.ShunoAccessibilityService
 import app.shuno.voice.core.AppUpdater
 import app.shuno.voice.core.UpdateCheckResult
 import app.shuno.voice.core.UpdateInfo
 import app.shuno.voice.data.ShunoSettings
+import app.shuno.voice.typing.ShunoAccessibilityService
 import app.shuno.voice.ui.components.FloatingBubbleBadge
 import app.shuno.voice.ui.components.MatraMode
 import app.shuno.voice.ui.components.MatraWave
@@ -72,6 +72,7 @@ import app.shuno.voice.ui.components.ShunoSectionLabel
 import app.shuno.voice.ui.components.ShunoSegmentedControl
 import app.shuno.voice.ui.components.ShunoSwitch
 import app.shuno.voice.ui.theme.AnekBangla
+import app.shuno.voice.ui.theme.LocalIsBangla
 import app.shuno.voice.ui.theme.LocalShunoColors
 import app.shuno.voice.ui.theme.NotoSansBengali
 import app.shuno.voice.ui.theme.n
@@ -99,7 +100,7 @@ fun SettingsScreen(
 
     val micOk = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     val overlayOk = Settings.canDrawOverlays(context)
-    val accOk = ShunoAccessibilityService.isEnabled(context)
+    val accOk by ShunoAccessibilityService.connected.collectAsState()
     val missingCount = listOf(micOk, overlayOk, accOk).count { !it }
 
     var showRecordingDialog by remember { mutableStateOf(false) }
@@ -289,7 +290,7 @@ fun FloatingButtonSettingsScreen(
                     ShunoSwitch(
                         checked = settings.bubbleEnabled,
                         onCheckedChange = { enable ->
-                            if (enable && (!Settings.canDrawOverlays(context) || !ShunoAccessibilityService.isEnabled(context))) {
+                            if (enable && (!Settings.canDrawOverlays(context) || !ShunoAccessibilityService.connected.value)) {
                                 onOpenPermissions()
                                 return@ShunoSwitch
                             }
@@ -440,6 +441,7 @@ private fun RecordingSettingsDialog(onDismiss: () -> Unit) {
 @Composable
 private fun StorageManagerDialog(onDismiss: () -> Unit) {
     val c = LocalShunoColors.current
+    val isBn = LocalIsBangla.current
     val context = LocalContext.current
     val app = context.applicationContext as ShunoApp
     val scope = rememberCoroutineScope()
@@ -483,7 +485,7 @@ private fun StorageManagerDialog(onDismiss: () -> Unit) {
                                 File(context.filesDir, "recordings").listFiles()?.forEach { it.delete() }
                                 withContext(Dispatchers.Main) {
                                     measure()
-                                    Toast.makeText(context, t("অডিও মুছে ফেলা হয়েছে", "Audio files deleted"), Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, if (isBn) "অডিও মুছে ফেলা হয়েছে" else "Audio files deleted", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
@@ -537,6 +539,7 @@ private fun AppLanguageThemeDialog(onDismiss: () -> Unit) {
 @Composable
 private fun AboutAndUpdateDialog(onDismiss: () -> Unit) {
     val c = LocalShunoColors.current
+    val isBn = LocalIsBangla.current
     val context = LocalContext.current
     val app = context.applicationContext as ShunoApp
     val scope = rememberCoroutineScope()
@@ -608,7 +611,7 @@ private fun AboutAndUpdateDialog(onDismiss: () -> Unit) {
                                     }
                                     val launched = AppUpdater.launchInstall(context, file)
                                     if (!launched) {
-                                        updateStatus = t("সেটিংস থেকে ইনস্টল অনুমতি দাও, তারপর আবার চাপো।", "Allow install permission in Settings, then tap again.")
+                                        updateStatus = if (isBn) "সেটিংস থেকে ইনস্টল অনুমতি দাও, তারপর আবার চাপো।" else "Allow install permission in Settings, then tap again."
                                     }
                                 } catch (t: Throwable) {
                                     updateStatus = t.message ?: "Update failed"
@@ -623,15 +626,15 @@ private fun AboutAndUpdateDialog(onDismiss: () -> Unit) {
                         text = t("আপডেট আছে কি না দেখো", "Check for updates"),
                         small = true,
                         onClick = {
-                            updateStatus = t("খোঁজা হচ্ছে…", "Checking GitHub Releases…")
+                            updateStatus = if (isBn) "খোঁজা হচ্ছে…" else "Checking GitHub Releases…"
                             scope.launch {
                                 when (val res = AppUpdater.checkForUpdate()) {
                                     is UpdateCheckResult.Available -> {
                                         availableUpdate = res.info
-                                        updateStatus = t("নতুন ভার্সন পাওয়া গেছে!", "New version available!")
+                                        updateStatus = if (isBn) "নতুন ভার্সন পাওয়া গেছে!" else "New version available!"
                                     }
                                     UpdateCheckResult.UpToDate -> {
-                                        updateStatus = t("আপনার কাছে সবচেয়ে নতুন ভার্সন আছে।", "You have the latest version.")
+                                        updateStatus = if (isBn) "আপনার কাছে সবচেয়ে নতুন ভার্সন আছে।" else "You have the latest version."
                                     }
                                     is UpdateCheckResult.Error -> {
                                         updateStatus = res.message
@@ -667,15 +670,15 @@ private fun AboutAndUpdateDialog(onDismiss: () -> Unit) {
                         color = c.green,
                         modifier = Modifier.clickable {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Shuno Info", app.testInfoStore.formatSummary()))
-                            Toast.makeText(context, t("কপি করা হয়েছে", "Problem details copied"), Toast.LENGTH_SHORT).show()
+                            cm.setPrimaryClip(ClipData.newPlainText("Shuno Info", app.testInfoStore.snapshot().toPlainText()))
+                            Toast.makeText(context, if (isBn) "কপি করা হয়েছে" else "Problem details copied", Toast.LENGTH_SHORT).show()
                         },
                     )
                 }
 
                 if (showTestInfo) {
                     Text(
-                        text = app.testInfoStore.formatSummary(),
+                        text = app.testInfoStore.snapshot().toPlainText(),
                         fontFamily = NotoSansBengali,
                         fontSize = 11.sp,
                         color = c.soft,

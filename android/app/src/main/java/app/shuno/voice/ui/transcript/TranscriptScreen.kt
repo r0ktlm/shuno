@@ -95,6 +95,7 @@ import app.shuno.voice.ui.components.ShunoRadio
 import app.shuno.voice.ui.components.ShunoSwitch
 import app.shuno.voice.ui.components.ShunoTextButton
 import app.shuno.voice.ui.theme.AnekBangla
+import app.shuno.voice.ui.theme.LocalIsBangla
 import app.shuno.voice.ui.theme.LocalShunoColors
 import app.shuno.voice.ui.theme.NotoSansBengali
 import app.shuno.voice.ui.theme.formatTimer
@@ -113,6 +114,7 @@ fun TranscriptScreen(
     onBack: () -> Unit,
 ) {
     val c = LocalShunoColors.current
+    val isBn = LocalIsBangla.current
     val context = LocalContext.current
     val app = context.applicationContext as ShunoApp
     val scope = rememberCoroutineScope()
@@ -247,7 +249,7 @@ fun TranscriptScreen(
                                             title = item.title,
                                             langMode = item.languageMode,
                                         )
-                                        Toast.makeText(context, t("আবার লেখা শুরু হয়েছে", "Re-transcribing…"), Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, if (isBn) "আবার লেখা শুরু হয়েছে" else "Re-transcribing…", Toast.LENGTH_SHORT).show()
                                     }
                                 },
                             )
@@ -276,7 +278,7 @@ fun TranscriptScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(c.greenTint)
+                    .background(c.tint)
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             ) {
                 Row(
@@ -397,7 +399,7 @@ fun TranscriptScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = formatTimer(para.startMs),
+                                text = formatTimer(para.startMs, isBn),
                                 fontFamily = NotoSansBengali,
                                 fontSize = 13.sp,
                                 color = c.green,
@@ -407,7 +409,7 @@ fun TranscriptScreen(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(c.greenTint)
+                                        .background(c.tint)
                                         .clickable { seekTo(para.startMs, autoPlay = true) }
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -499,7 +501,7 @@ fun TranscriptScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = formatTimer(para.startMs),
+                                    text = formatTimer(para.startMs, isBn),
                                     fontFamily = NotoSansBengali,
                                     fontSize = 13.sp,
                                     color = c.soft,
@@ -509,7 +511,7 @@ fun TranscriptScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (speakerLabel != null) c.greenTint else c.tint)
+                                        .background(c.tint)
                                         .clickable { speakerSheetPara = para }
                                         .padding(horizontal = 10.dp, vertical = 3.dp),
                                 ) {
@@ -554,7 +556,7 @@ fun TranscriptScreen(
                                         color = c.ink,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(4.dp))
-                                            .background(if (isSpoken) c.mark else Color.Transparent)
+                                            .background(if (isSpoken) c.gold.copy(alpha = 0.45f) else Color.Transparent)
                                             .clickable { seekTo(w.s, autoPlay = true) }
                                             .padding(horizontal = if (isSpoken) 2.dp else 0.dp),
                                     )
@@ -572,7 +574,7 @@ fun TranscriptScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(if (isMatch) c.mark.copy(alpha = 0.5f) else Color.Transparent)
+                                    .background(if (isMatch) c.gold.copy(alpha = 0.45f) else Color.Transparent)
                                     .clickable {
                                         editingParaId = para.id
                                         editingText = para.text
@@ -621,7 +623,7 @@ fun TranscriptScreen(
                         ) {
                             bookmarks.forEach { bm ->
                                 val x = (bm.atMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f) * size.width
-                                drawCircle(color = c.amber, radius = 4.dp.toPx(), center = Offset(x, size.height / 2f))
+                                drawCircle(color = c.gold, radius = 4.dp.toPx(), center = Offset(x, size.height / 2f))
                             }
                         }
                     }
@@ -632,8 +634,8 @@ fun TranscriptScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(formatTimer(currentPosMs), fontFamily = NotoSansBengali, fontSize = 12.sp, color = c.soft)
-                    Text(formatTimer(durationMs), fontFamily = NotoSansBengali, fontSize = 12.sp, color = c.soft)
+                    Text(formatTimer(currentPosMs, isBn), fontFamily = NotoSansBengali, fontSize = 12.sp, color = c.soft)
+                    Text(formatTimer(durationMs, isBn), fontFamily = NotoSansBengali, fontSize = 12.sp, color = c.soft)
                 }
 
                 Spacer(Modifier.height(4.dp))
@@ -981,6 +983,7 @@ private fun ShareExportSheet(
     onDismiss: () -> Unit,
 ) {
     val c = LocalShunoColors.current
+    val isBn = LocalIsBangla.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1000,7 +1003,7 @@ private fun ShareExportSheet(
                     out.write(content.toByteArray(Charsets.UTF_8))
                 }
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, t("ফাইল সংরক্ষণ হয়েছে", "File saved"), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, if (isBn) "ফাইল সংরক্ষণ হয়েছে" else "File saved", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -1061,7 +1064,7 @@ private fun ShareExportSheet(
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, t("শেয়ার করো", "Share")))
+        context.startActivity(Intent.createChooser(intent, if (isBn) "শেয়ার করো" else "Share"))
     }
 
     val safeName = transcript.title.replace(Regex("[^a-zA-Z0-9\\u0980-\\u09FF _-]"), "_").ifBlank { "shuno" }
@@ -1118,7 +1121,7 @@ private fun ShareExportSheet(
                     val txt = buildTxt()
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("Shuno", txt))
-                    Toast.makeText(context, t("কপি করা হয়েছে", "Copied to clipboard"), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, if (isBn) "কপি করা হয়েছে" else "Copied to clipboard", Toast.LENGTH_SHORT).show()
                     onDismiss()
                 },
             )
@@ -1175,7 +1178,7 @@ private fun ShareExportSheet(
                             putExtra(Intent.EXTRA_STREAM, uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        context.startActivity(Intent.createChooser(intent, t("অডিও শেয়ার করো", "Share audio")))
+                        context.startActivity(Intent.createChooser(intent, if (isBn) "অডিও শেয়ার করো" else "Share audio"))
                         onDismiss()
                     },
                 )

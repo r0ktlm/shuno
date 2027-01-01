@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import app.shuno.voice.ShunoApp
 import app.shuno.voice.core.LanguageCatalog
 import app.shuno.voice.core.LanguagePackInfo
+import app.shuno.voice.data.ShunoSettings
 import app.shuno.voice.ui.components.MatraMode
 import app.shuno.voice.ui.components.MatraWave
 import app.shuno.voice.ui.components.ShunoAppBar
@@ -62,6 +63,7 @@ import app.shuno.voice.ui.components.ShunoSectionLabel
 import app.shuno.voice.ui.components.ShunoSegmentedControl
 import app.shuno.voice.ui.components.ShunoTextButton
 import app.shuno.voice.ui.theme.AnekBangla
+import app.shuno.voice.ui.theme.LocalIsBangla
 import app.shuno.voice.ui.theme.LocalShunoColors
 import app.shuno.voice.ui.theme.NotoSansBengali
 import app.shuno.voice.ui.theme.n
@@ -76,6 +78,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun LanguagesScreen(onBack: () -> Unit) {
     val c = LocalShunoColors.current
+    val isBn = LocalIsBangla.current
     val context = LocalContext.current
     val app = context.applicationContext as ShunoApp
     val scope = rememberCoroutineScope()
@@ -111,7 +114,7 @@ fun LanguagesScreen(onBack: () -> Unit) {
                     downloadProgress = p
                 }
                 reload()
-                Toast.makeText(context, t("ভাষা নামানো হয়েছে", "Language installed"), Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, if (isBn) "ভাষা নামানো হয়েছে" else "Language installed", Toast.LENGTH_SHORT).show()
             } catch (t: Throwable) {
                 Toast.makeText(context, t.message ?: "Download failed", Toast.LENGTH_LONG).show()
             } finally {
@@ -344,13 +347,14 @@ fun LanguagesScreen(onBack: () -> Unit) {
 @Composable
 fun MyWordsScreen(onBack: () -> Unit) {
     val c = LocalShunoColors.current
+    val isBn = LocalIsBangla.current
     val context = LocalContext.current
     val app = context.applicationContext as ShunoApp
     val scope = rememberCoroutineScope()
 
     val words by app.repository.observeMyWords().collectAsState(initial = emptyList())
     val replacements by app.repository.observeReplacements().collectAsState(initial = emptyList())
-    val settings by app.settingsStore.settingsFlow.collectAsState(initial = app.shuno.voice.data.ShunoSettings())
+    val settings by app.settingsStore.settingsFlow.collectAsState(initial = ShunoSettings())
 
     var tabIndex by remember { mutableIntStateOf(0) } // 0 = Teach, 1 = Replace
     var showAddDialog by remember { mutableStateOf(false) }
@@ -395,7 +399,7 @@ fun MyWordsScreen(onBack: () -> Unit) {
                     onClick = {
                         val count = if (tabIndex == 0) words.size else replacements.size
                         if (count >= 200) {
-                            Toast.makeText(context, t("সর্বোচ্চ ২০০টি যোগ করা যায়", "Maximum 200 entries reached"), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, if (isBn) "সর্বোচ্চ ২০০টি যোগ করা যায়" else "Maximum 200 entries reached", Toast.LENGTH_SHORT).show()
                         } else {
                             inputWord = ""
                             inputFrom = ""
@@ -480,7 +484,7 @@ fun MyWordsScreen(onBack: () -> Unit) {
                                 onClick = {
                                     scope.launch {
                                         app.repository.deleteMyWord(item.id)
-                                        undoMessage = t("মুছে ফেলা হয়েছে: ${item.text}", "Deleted: ${item.text}")
+                                        undoMessage = if (isBn) "মুছে ফেলা হয়েছে: ${item.text}" else "Deleted: ${item.text}"
                                         undoAction = {
                                             scope.launch { app.repository.addMyWord(item.text) }
                                         }
@@ -531,7 +535,7 @@ fun MyWordsScreen(onBack: () -> Unit) {
                                     scope.launch {
                                         app.repository.deleteReplacement(rule.id)
                                         syncEngineReplacements()
-                                        undoMessage = t("মুছে ফেলা হয়েছে", "Rule deleted")
+                                        undoMessage = if (isBn) "মুছে ফেলা হয়েছে" else "Rule deleted"
                                         undoAction = {
                                             scope.launch {
                                                 app.repository.addReplacement(rule.fromText, rule.toText)
