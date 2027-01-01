@@ -1,5 +1,6 @@
 # Model files (downloaded by scripts/fetch-models, never committed)
 android/app/src/main/assets/models/
+android/app/src/main/assets/test/
 models/
 *.pack
 *.tzf

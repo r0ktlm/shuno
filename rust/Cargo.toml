@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["shuno-core", "shuno-cli"]
+members = ["shuno-core", "shuno-ffi", "shuno-cli", "uniffi-bindgen"]
 exclude = ["vendor/tinyasr"]
 
 [profile.release]

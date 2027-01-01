@@ -35,9 +35,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             rust/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/**/Cargo.toml', 'rust/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-host-${{ hashFiles('rust/**/Cargo.toml', 'rust/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-cargo-host-
 
       - name: Cache built-in models
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -80,49 +80,196 @@ jobs:
           MIX_BN="$($CLI wer --models "$MODELS" --mode bn models/testdata/mixed)"
           LIVE_BN="$($CLI live --models "$MODELS" --mode smart models/testdata/bn/bn_in_01.wav)"
 
-          echo "=== Bangla (bn) ==="
-          echo "$BN_OUT"
-          echo "=== English (en) ==="
-          echo "$EN_OUT"
-          echo "=== Mixed (smart) ==="
-          echo "$MIX_SMART"
-          echo "=== Mixed (bn only) ==="
-          echo "$MIX_BN"
-          echo "=== Live preview (bn_in_01) ==="
-          echo "$LIVE_BN"
-
           SMART_WER="$(echo "$MIX_SMART" | grep '^SUMMARY' | sed -E 's/.*WER=([0-9.]+)%.*/\1/')"
           BN_WER="$(echo "$MIX_BN" | grep '^SUMMARY' | sed -E 's/.*WER=([0-9.]+)%.*/\1/')"
 
           {
             echo "## Shuno Rust Core Speech Benchmark (Google FLEURS, CC BY 4.0)"
-            echo ""
-            echo "### Bangla (\`bn\`)"
-            echo '```'
-            echo "$BN_OUT"
-            echo '```'
-            echo "### English (\`en\`)"
-            echo '```'
-            echo "$EN_OUT"
-            echo '```'
-            echo "### Mixed Bangla + English (\`smart\` vs \`bn\`-only)"
-            echo "- Smart WER: **${SMART_WER}%**"
-            echo "- Bangla-only WER: **${BN_WER}%**"
-            echo '```'
-            echo "$MIX_SMART"
-            echo "---"
-            echo "$MIX_BN"
-            echo '```'
-            echo "### Live streaming preview (\`bn_in_01.wav\`)"
-            echo "> $LIVE_BN"
+            echo "- Bangla (\`bn\`): \`$(echo "$BN_OUT" | grep '^SUMMARY')\`"
+            echo "- English (\`en\`): \`$(echo "$EN_OUT" | grep '^SUMMARY')\`"
+            echo "- Mixed (\`smart\`): **WER ${SMART_WER}%** vs Bangla-only **WER ${BN_WER}%**"
+            echo "- Live preview: \`$LIVE_BN\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
           python3 - "$SMART_WER" "$BN_WER" <<'PYEOF'
           import sys
-          smart = float(sys.argv[1])
-          bn_only = float(sys.argv[2])
-          print(f"Checking Smart WER ({smart}%) < Bangla-only WER ({bn_only}%) on mixed audio...")
+          smart, bn_only = float(sys.argv[1]), float(sys.argv[2])
           if not (smart < bn_only):
-              raise SystemExit(f"FAIL: Smart WER ({smart}%) was not better than Bangla-only WER ({bn_only}%)")
-          print("PASS: Smart mode beat Bangla-only on mixed Bangla+English audio.")
+              raise SystemExit(f"FAIL: Smart WER ({smart}%) >= Bangla-only WER ({bn_only}%)")
+          print(f"PASS: Smart WER ({smart}%) < Bangla-only WER ({bn_only}%)")
           PYEOF
+
+  android:
+    name: Android native + QA APK
+    needs: rust
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 9.6.0
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Set up Rust 1.101.0 + Android targets
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cache Cargo Android builds & cargo-ndk
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/bin/cargo-ndk
+            rust/target
+          key: ${{ runner.os }}-cargo-android-${{ hashFiles('rust/**/Cargo.toml', 'rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-android-
+
+      - name: Cache built-in models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models/cache
+          key: shuno-models-v1-${{ hashFiles('scripts/fetch-models.sh') }}
+
+      - name: Cache FLEURS test audio (CC BY 4.0)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models/testdata
+          key: shuno-fleurs-v1-${{ hashFiles('scripts/fetch-test-audio.sh') }}
+
+      - name: Install Android SDK 37, Build-Tools 36.0.0, NDK 28.2.13676358
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Install cargo-ndk 4.1.2
+        run: |
+          set -euo pipefail
+          if ! command -v cargo-ndk >/dev/null 2>&1 || [[ "$(cargo-ndk --version)" != *"4.1.2"* ]]; then
+            cargo install cargo-ndk --version 4.1.2 --locked
+          fi
+          cargo-ndk --version
+
+      - name: Fetch models & bundled test WAV
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-models.sh --assets
+          bash scripts/fetch-test-audio.sh models/testdata
+          mkdir -p android/app/src/main/assets/test
+          cp models/testdata/mixed/mixed_bn_en.wav android/app/src/main/assets/test/sample_mixed.wav
+
+      - name: Build Rust .so libraries, generate UniFFI Kotlin bindings, verify 16 KB alignment
+        run: bash scripts/build-rust.sh
+
+      - name: Run unit tests, lint, and build QA + Debug APKs
+        run: |
+          set -euo pipefail
+          gradle -p android testDebugUnitTest lintQa assembleQa assembleDebug assembleDebugAndroidTest
+
+      - name: Verify 16 KB page alignment for all .so files inside QA APK (libshuno + JNA)
+        run: |
+          set -euo pipefail
+          READELF="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-readelf -type f | head -n 1)"
+          TMPDIR="$(mktemp -d)"
+          unzip -q -o android/app/build/outputs/apk/qa/app-qa.apk "lib/*" -d "$TMPDIR"
+          python3 - "$READELF" "$TMPDIR" <<'PYEOF'
+          import os, re, subprocess, sys
+          readelf, root = sys.argv[1], sys.argv[2]
+          sos = []
+          for dp, _, fns in os.walk(root):
+              for fn in fns:
+                  if fn.endswith(".so"):
+                      sos.append(os.path.join(dp, fn))
+          if not sos:
+              raise SystemExit("ERROR: no .so files found inside QA APK")
+          for so in sorted(sos):
+              out = subprocess.check_output([readelf, "-l", so], text=True)
+              loads = [l.strip() for l in out.splitlines() if l.strip().startswith("LOAD")]
+              for line in loads:
+                  m = re.search(r"0x([0-9a-fA-F]+)\s*$", line)
+                  align = int(m.group(1), 16)
+                  if align < 0x4000:
+                      raise SystemExit(f"FAIL: {os.path.basename(so)} align 0x{align:x} < 0x4000")
+              print(f"[16KB OK] {os.path.relpath(so, root)}")
+          PYEOF
+          rm -rf "$TMPDIR"
+
+      - name: Prepare QA APK artifact
+        run: |
+          mkdir -p out-apk
+          cp android/app/build/outputs/apk/qa/app-qa.apk "out-apk/shuno-test-${{ github.run_number }}.apk"
+          ls -lh out-apk/
+
+      - name: Upload QA test APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shuno-test-${{ github.run_number }}
+          path: out-apk/shuno-test-${{ github.run_number }}.apk
+          retention-days: 14
+
+      - name: Upload debug APKs for emulator tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debug-apks-${{ github.run_number }}
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          retention-days: 1
+
+      - name: Upload lint and test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-reports-${{ github.run_number }}
+          path: |
+            android/app/build/reports/
+          retention-days: 7
+
+  device-tests:
+    name: Emulator instrumented tests
+    needs: android
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download debug APKs
+        uses: actions/download-artifact@v8
+        with:
+          name: debug-apks-${{ github.run_number }}
+          path: apks
+
+      - name: Run instrumented tests on Android emulator (x86_64 KVM)
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 4096M
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            APP_APK="$(find apks -name 'app-debug.apk' | head -n 1)"
+            TEST_APK="$(find apks -name 'app-debug-androidTest.apk' | head -n 1)"
+            echo "Installing $APP_APK and $TEST_APK"
+            adb install -r "$APP_APK"
+            adb install -r "$TEST_APK"
+            OUT="$(adb shell am instrument -w -e class app.shuno.voice.EngineInstrumentedTest app.shuno.voice.debug.test/androidx.test.runner.AndroidJUnitRunner)"
+            echo "$OUT"
+            echo "$OUT" | grep -q "OK ("
