@@ -148,15 +148,13 @@ jobs:
           path: models/testdata
           key: shuno-fleurs-v1-${{ hashFiles('scripts/fetch-test-audio.sh') }}
 
-      - name: Install Android SDK, Build-Tools 36.0.0, NDK 28.2.13676358
+      - name: Install Android SDK 37.0, Build-Tools 36.0.0, NDK 28.2.13676358
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          echo "Available Android 36/37 platforms:"
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" --list | grep -E "platforms;android-3[67]" || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-36" \
+            "platforms;android-37.0" \
             "build-tools;36.0.0" \
             "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
@@ -164,10 +162,10 @@ jobs:
       - name: Install cargo-ndk 4.1.2
         run: |
           set -euo pipefail
-          if ! command -v cargo-ndk >/dev/null 2>&1 || [[ "$(cargo-ndk --version)" != *"4.1.2"* ]]; then
+          if ! cargo ndk --version >/dev/null 2>&1 || [[ "$(cargo ndk --version)" != *"4.1.2"* ]]; then
             cargo install cargo-ndk --version 4.1.2 --locked
           fi
-          cargo-ndk --version
+          cargo ndk --version
 
       - name: Fetch models & bundled test WAV
         run: |
