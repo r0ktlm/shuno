@@ -84,13 +84,32 @@ def stream_extract_clips(lang_cfg, target_dir, tsv_map, want=3):
     return saved
 
 def read_pcm16(path):
-    with wave.open(path, "rb") as w:
-        assert w.getframerate() == 16000, f"expected 16kHz, got {w.getframerate()}"
-        assert w.getnchannels() == 1, f"expected mono, got {w.getnchannels()}"
-        assert w.getsampwidth() == 2, f"expected 16-bit, got {w.getsampwidth()}"
-        frames = w.readframes(w.getnframes())
-    n = len(frames) // 2
-    return list(struct.unpack(f"<{n}h", frames))
+    with open(path, "rb") as f:
+        data = f.read()
+    assert data[:4] == b"RIFF" and data[8:12] == b"WAVE", "not a WAV"
+    pos = 12
+    fmt_tag = ch = sr = bits = 0
+    raw = b""
+    while pos + 8 <= len(data):
+        cid = data[pos:pos+4]
+        csz = struct.unpack_from("<I", data, pos + 4)[0]
+        pos += 8
+        chunk = data[pos:pos+csz]
+        pos += csz + (csz & 1)
+        if cid == b"fmt ":
+            fmt_tag, ch, sr, _, _, bits = struct.unpack_from("<HHIIHH", chunk, 0)
+        elif cid == b"data":
+            raw = chunk
+    assert sr == 16000 and ch == 1, f"expected 16kHz mono, got {sr}Hz {ch}ch"
+    if fmt_tag == 1 and bits == 16:
+        n = len(raw) // 2
+        return list(struct.unpack(f"<{n}h", raw[:n*2]))
+    elif fmt_tag == 3 and bits == 32:
+        n = len(raw) // 4
+        floats = struct.unpack(f"<{n}f", raw[:n*4])
+        return [max(-32768, min(32767, int(round(x * 32767.0)))) for x in floats]
+    else:
+        raise ValueError(f"unsupported WAV fmt={fmt_tag} bits={bits}")
 
 def normalize_pcm16(samples, target_rms=3200.0):
     if not samples:
