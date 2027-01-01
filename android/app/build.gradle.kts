@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "app.shuno.voice"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.shuno.voice"
