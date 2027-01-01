@@ -279,3 +279,43 @@ jobs:
           disable-linux-hw-accel: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: bash scripts/run-emulator-tests.sh
+
+  publish-qa-release:
+    name: Publish QA pre-release APK
+    needs: [android, device-tests]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download QA APK artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: shuno-test-${{ github.run_number }}
+          path: release-apk
+
+      - name: Generate SHA-256 checksum
+        run: |
+          set -euo pipefail
+          cd release-apk
+          mv "shuno-test-${{ github.run_number }}.apk" "shuno-qa-latest.apk"
+          sha256sum "shuno-qa-latest.apk" > "shuno-qa-latest.apk.sha256"
+          ls -lh
+
+      - name: Publish direct APK to GitHub Pre-release (qa-latest)
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          tag_name: qa-latest
+          target_commitish: ${{ github.sha }}
+          name: "Shuno QA Build #${{ github.run_number }}"
+          prerelease: true
+          make_latest: "false"
+          body: |
+            Automated QA test build #${{ github.run_number }} from `main` (`${{ github.sha }}`).
+
+            - Direct `.apk` download (no `.zip` needed)
+            - Includes SHA-256 checksum for Shuno's in-app updater
+            - Signed with the fixed public test key (`app.shuno.voice.test`)
+          files: |
+            release-apk/shuno-qa-latest.apk
+            release-apk/shuno-qa-latest.apk.sha256

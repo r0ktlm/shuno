@@ -63,6 +63,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import app.shuno.voice.bubble.BubbleService
+import app.shuno.voice.core.AppUpdater
+import app.shuno.voice.core.UpdateCheckResult
+import app.shuno.voice.core.UpdateInfo
 import app.shuno.voice.data.TranscriptEntity
 import app.shuno.voice.record.RecordingService
 import app.shuno.voice.typing.ShunoAccessibilityService
@@ -123,6 +126,10 @@ private fun Step6And7TestHub(app: ShunoApp) {
     var showRestrictedHelp by remember { mutableStateOf(false) }
     var showTestInfo by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableIntStateOf(0) }
+    var updateStatus by remember { mutableStateOf<String?>(null) }
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updateDownloading by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableFloatStateOf(0f) }
 
     val recState by RecordingService.state.collectAsState()
     val bubbleRunning by BubbleService.isRunning.collectAsState()
@@ -417,6 +424,80 @@ private fun Step6And7TestHub(app: ShunoApp) {
         }
 
         Spacer(Modifier.height(12.dp))
+        // In-app GitHub Release updater
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("অ্যাপ আপডেট · In-app update", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    OutlinedButton(
+                        enabled = !updateDownloading,
+                        onClick = {
+                            scope.launch {
+                                updateStatus = "Checking GitHub Releases…"
+                                when (val res = AppUpdater.checkForUpdate()) {
+                                    is UpdateCheckResult.Available -> {
+                                        availableUpdate = res.info
+                                        updateStatus = "New update ready: ${res.info.releaseName}"
+                                    }
+                                    UpdateCheckResult.UpToDate -> {
+                                        availableUpdate = null
+                                        updateStatus = "Already up to date (build #${BuildConfig.VERSION_CODE})."
+                                    }
+                                    is UpdateCheckResult.Error -> {
+                                        updateStatus = "Check failed: ${res.message}"
+                                    }
+                                }
+                            }
+                        },
+                    ) { Text("Check update") }
+                }
+                updateStatus?.let {
+                    Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
+                }
+                if (updateDownloading) {
+                    LinearProgressIndicator(progress = { updateProgress }, modifier = Modifier.fillMaxWidth())
+                }
+                availableUpdate?.let { info ->
+                    Button(
+                        enabled = !updateDownloading,
+                        onClick = {
+                            scope.launch {
+                                updateDownloading = true
+                                updateProgress = 0f
+                                updateStatus = "Downloading & verifying SHA-256…"
+                                try {
+                                    val apk = AppUpdater.downloadAndVerifyApk(context, info) { p ->
+                                        updateProgress = p
+                                    }
+                                    val launched = AppUpdater.launchInstall(context, apk)
+                                    updateStatus = if (launched) {
+                                        "Installer opened — tap Update!"
+                                    } else {
+                                        "Allow 'Install unknown apps' for Shuno, then tap Install update again."
+                                    }
+                                } catch (t: Throwable) {
+                                    updateStatus = "Update failed: ${t.message}"
+                                } finally {
+                                    updateDownloading = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Download & Install ${info.releaseName}")
+                    }
+                }
+            }
+        }
+
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
                 text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE})",

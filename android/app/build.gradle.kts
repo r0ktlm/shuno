@@ -17,8 +17,8 @@ android {
         applicationId = "app.shuno.voice"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.1.0-step7b"
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.coerceAtLeast(10) ?: 10
+        versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "dev"}"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -115,6 +115,7 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
 
     // UniFFI runtime dependency (JNA native dispatch library)
     implementation("net.java.dev.jna:jna:5.19.1@aar")
