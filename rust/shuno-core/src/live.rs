@@ -166,7 +166,7 @@ fn events_to_update(
             }
             tinyasr::Event::Partial { open, tail } => {
                 let mut combined: Vec<WordOut> = Vec::with_capacity(open.len() + tail.len());
-                for w in open.into_iter().chain(tail.into_iter()) {
+                for w in open.into_iter().chain(tail) {
                     combined.push(WordOut {
                         text: w.text,
                         start_ms: (w.start.max(0.0) * 1000.0).round() as u32,

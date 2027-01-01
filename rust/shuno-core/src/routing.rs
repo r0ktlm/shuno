@@ -201,7 +201,7 @@ pub fn make_utterances(raw_ranges: &[(usize, usize)]) -> Vec<Utterance> {
                     let target = &mut utts[i];
                     target.start = target.start.min(u.start);
                     let mut subs = u.sub_ranges;
-                    subs.extend(target.sub_ranges.drain(..));
+                    subs.append(&mut target.sub_ranges);
                     target.sub_ranges = subs;
                 }
                 changed = true;
