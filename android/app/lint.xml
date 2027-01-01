@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- UniFFI's generated shuno.kt handles API 29+ via android_cleaner=true -->
+    <issue id="NewApi">
+        <ignore path="**/app/shuno/voice/ffi/shuno.kt" />
+    </issue>
+</lint>

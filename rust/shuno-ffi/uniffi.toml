@@ -1,3 +1,5 @@
 [defaults.bindings.kotlin]
 package_name = "app.shuno.voice.ffi"
 cdylib_name = "shuno"
+android = true
+android_cleaner = true
