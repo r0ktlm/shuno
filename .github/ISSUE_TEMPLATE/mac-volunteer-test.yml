@@ -1,0 +1,27 @@
+name: "I tried it on a Mac"
+description: "Report real-Mac test results for Shuno Desktop (source-only beta)"
+title: "[macOS Test] "
+labels: ["macos", "testing"]
+body:
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS version & chip
+      placeholder: "e.g., macOS 15.2 on Apple M2"
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: What worked?
+      options:
+        - label: "Built Shuno.app using `cargo run -p xtask --release -- package`"
+        - label: "App launched without Gatekeeper block"
+        - label: "Microphone permission & recording worked"
+        - label: "Accessibility permission & voice typing worked"
+        - label: "Computer sound capture worked (macOS 14.6+)"
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes or issues encountered
+      placeholder: "Share any errors, focus behavior, or Bangla rendering observations."

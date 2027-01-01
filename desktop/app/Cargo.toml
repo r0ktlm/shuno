@@ -1,0 +1,71 @@
+[package]
+name = "shuno-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "shuno"
+path = "src/main.rs"
+
+[features]
+default = []
+bundled-core = []
+bundled-models = ["bundled-core"]
+
+[dependencies]
+shuno-core = { path = "../../rust/shuno-core" }
+slint = { version = "1.19.1", default-features = false, features = [
+    "compat-1-2",
+    "std",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+    "accessibility",
+] }
+cpal = "0.18.2"
+symphonia = { version = "0.6.1", features = ["all-codecs", "all-formats"] }
+flacenc = "0.5.1"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+arboard = "3.7.0"
+rfd = "0.18.0"
+ureq = "3.6.1"
+flate2 = "1"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-segmentation = "1.14.0"
+unicode-normalization = "0.1"
+similar = "2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Accessibility",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Graphics_Gdi",
+] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource = "0.1.34"

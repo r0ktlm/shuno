@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="bn" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>শুনো (Shuno) — Offline Bangla &amp; English Voice-to-Text</title>
+  <meta name="description" content="Free, open-source, 100% offline voice-to-text for Windows, Linux, macOS, and Android. Try TinyASR live in your browser via WebAssembly.">
+  <link rel="icon" type="image/svg+xml" href="./assets/logo/app-icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand-lockup" href="#">
+        <img src="./assets/logo/mark-green.svg" alt="Shuno mark">
+        <span>শুনো · Shuno</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#demo" data-i18n="nav_demo">লাইভ ডেমো</a>
+        <a href="#platforms" data-i18n="nav_platforms">সব প্ল্যাটফর্ম</a>
+        <a href="#designs" data-i18n="nav_designs">ডিজাইন</a>
+        <a href="https://github.com/r0ktlm/shuno" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <div class="nav-actions">
+        <button id="langToggle" class="chip-btn" type="button">English</button>
+        <button id="themeToggle" class="chip-btn" type="button">কালো</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero + Live WebAssembly TinyASR Demo -->
+    <section class="hero" id="demo">
+      <div class="wrap">
+        <div class="hero-matra">
+          <span class="hero-eyebrow" data-i18n="eyebrow">ওপেন সোর্স · অফলাইন · কোনো অ্যাকাউন্ট নেই</span>
+        </div>
+
+        <div class="hero-grid">
+          <div>
+            <h1>
+              <span data-i18n="hero_h1_1">তুমি বলো, </span>
+              <span class="accent" data-i18n="hero_h1_2">শুনো লিখবে।</span>
+            </h1>
+            <p class="hero-sub" data-i18n="hero_sub">
+              বাংলা, ইংরেজি বা দুটো মিশিয়ে কথা বলো — সরাসরি তোমার ডিভাইসে লেখা হয়ে যাবে। Windows, Linux, macOS ও Android-এর জন্য একটাই অফলাইন ইঞ্জিন।
+            </p>
+            <div class="hero-cta">
+              <a class="btn btn-primary" href="https://github.com/r0ktlm/shuno/releases" target="_blank" rel="noopener" data-i18n="cta_download">ডাউনলোড করো</a>
+              <a class="btn btn-outline" href="#platforms" data-i18n="cta_try">সব প্ল্যাটফর্ম দেখো</a>
+            </div>
+            <div class="hero-facts">
+              <div>
+                <div class="fact-num" data-i18n="fact1_n">১০০% অফলাইন</div>
+                <div class="fact-lbl" data-i18n="fact1_l">কথা কখনো সার্ভারে যায় না</div>
+              </div>
+              <div>
+                <div class="fact-num" data-i18n="fact2_n">৪টি প্ল্যাটফর্ম</div>
+                <div class="fact-lbl" data-i18n="fact2_l">Windows · Linux · macOS · Android</div>
+              </div>
+              <div>
+                <div class="fact-num" data-i18n="fact3_n">GPLv3</div>
+                <div class="fact-lbl" data-i18n="fact3_l">সম্পূর্ণ মুক্ত ও ওপেন সোর্স</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live WASM TinyASR Demo Widget -->
+          <div class="demo-box" aria-label="Live WebAssembly TinyASR Demo">
+            <div class="demo-head">
+              <div class="demo-head-row">
+                <div class="demo-title" data-i18n="demo_title">সরাসরি ব্রাউজারে বলো (WebAssembly)</div>
+                <span class="demo-badge" data-i18n="demo_badge">অডিও ডিভাইসেই থাকে</span>
+              </div>
+              <svg class="demo-wave" viewBox="0 0 480 36" preserveAspectRatio="none">
+                <path id="demoWavePath" d="M0 18 L480 18" fill="none" stroke="#4CC9A0" stroke-width="2.4" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="demo-body">
+              <div class="demo-controls">
+                <button id="recordBtn" class="btn btn-primary" type="button" data-i18n="btn_record">বলো (Record)</button>
+                <select id="modelSelect" class="demo-select" aria-label="Speech language">
+                  <option value="bn" selected>বাংলা (Bangla)</option>
+                  <option value="en">English</option>
+                  <option value="hi">हिन्दी (Hindi)</option>
+                  <option value="ar">العربية (Arabic)</option>
+                  <option value="es">Español</option>
+                  <option value="fr">Français</option>
+                </select>
+                <button id="fileBtn" class="btn btn-ghost" type="button" data-i18n="btn_file">অডিও ফাইল দাও</button>
+                <button id="clearBtn" class="chip-btn" type="button" data-i18n="btn_clear">মুছো</button>
+                <input id="fileInput" type="file" accept="audio/*,video/*" hidden>
+              </div>
+              <div class="demo-status">
+                <span id="demoStatus" data-i18n="demo_ready">প্রস্তুত। প্রথমবার ব্যবহারে ভাষার মডেল (~৩৫ MB) ব্রাউজারে ক্যাশ হবে।</span>
+              </div>
+              <div id="progressTrack" class="progress-track">
+                <div id="progressFill" class="progress-fill"></div>
+              </div>
+              <div id="demoOutput" class="demo-output" aria-live="polite"></div>
+              <div class="demo-footer">
+                <span>Powered by vendored TinyASR compiled to WebAssembly (`shuno_tinyasr.wasm`)</span>
+                <span>Zero server calls</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- All 4 Platforms -->
+    <section class="block" id="platforms">
+      <div class="wrap">
+        <div class="section-matra">
+          <h2 data-i18n="sec_platforms">চারটি প্ল্যাটফর্ম, একটাই ইঞ্জিন</h2>
+        </div>
+        <p class="section-lead" data-i18n="sec_platforms_lead">
+          একই Rust কোর ও TinyASR ইঞ্জিন ফোন থেকে কম্পিউটারে একরকম ফলাফল দেয়।
+        </p>
+
+        <div class="platform-grid">
+          <article class="platform-col">
+            <span class="platform-meta">Windows 10 / 11 · x64 &amp; ARM64</span>
+            <h3>Windows</h3>
+            <p>Single standalone <code>.exe</code> with static CRT — no installer needed. Hold <code>Ctrl Alt Space</code> to dictate in any app, record both mic and computer call audio via WASAPI, export to Word DOCX/SRT/TXT.</p>
+            <a class="btn btn-outline" href="https://github.com/r0ktlm/shuno/releases" target="_blank" rel="noopener">Download .exe</a>
+          </article>
+
+          <article class="platform-col">
+            <span class="platform-meta">Ubuntu 22.04+ · Debian · Fedora · Arch</span>
+            <h3>Linux</h3>
+            <p>Single self-contained binary for x64 and ARM64. X11/XWayland voice typing, PipeWire/PulseAudio loopback, CLI scripting (`shuno transcribe`), and rootless desktop integration (`shuno --install`).</p>
+            <a class="btn btn-outline" href="https://github.com/r0ktlm/shuno/releases" target="_blank" rel="noopener">Download Linux binary</a>
+          </article>
+
+          <article class="platform-col">
+            <span class="platform-meta">macOS 13+ · Apple Silicon &amp; Intel</span>
+            <h3>macOS (Build from Source)</h3>
+            <p>Verified in CI on every commit. No paid Apple Developer certificate required — build and ad-hoc sign <code>Shuno.app</code> locally in one command:</p>
+            <code class="code-pill">cargo run -p xtask --release -- package</code>
+          </article>
+
+          <article class="platform-col">
+            <span class="platform-meta">Android 8+ · Slim APK</span>
+            <h3>Android</h3>
+            <p>Floating voice button over any app, screen-off meeting recorder, on-demand Bangla/English/80+ language downloads, and built-in GitHub Release updater.</p>
+            <a class="btn btn-outline" href="https://github.com/r0ktlm/shuno/releases" target="_blank" rel="noopener">Download APK</a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Real Design Gallery -->
+    <section class="block" id="designs">
+      <div class="wrap">
+        <div class="section-matra">
+          <h2 data-i18n="sec_designs">মাত্রার নকশা — আসল স্ক্রিন</h2>
+        </div>
+        <p class="section-lead" data-i18n="sec_designs_lead">
+          বাংলা অক্ষর যেমন মাত্রা থেকে ঝোলে, শুনোর মেনু, দিন, প্লেয়ার আর ভয়েস টাইপিংও সেই এক দাগ থেকে ঝোলে।
+        </p>
+
+        <div style="margin-top: 24px;">
+          <div class="gallery-tabs" role="tablist">
+            <button class="gallery-tab active" data-gallery="desktop" type="button" data-i18n="tab_desktop">ডেস্কটপ অ্যাপ</button>
+            <button class="gallery-tab" data-gallery="overlay" type="button" data-i18n="tab_overlay">ভয়েস টাইপিং ওভারলে</button>
+            <button class="gallery-tab" data-gallery="android" type="button" data-i18n="tab_android">অ্যান্ড্রয়েড অ্যাপ</button>
+          </div>
+          <div id="galleryGrid" class="gallery-grid"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-row">
+      <span>শুনো (Shuno) · GPL-3.0-or-later · Offline speech recognition powered by TinyASR</span>
+      <span>
+        <a href="https://github.com/r0ktlm/shuno" target="_blank" rel="noopener">Source on GitHub</a> ·
+        <a href="https://github.com/r0ktlm/shuno/releases" target="_blank" rel="noopener">Releases</a> ·
+        <a href="https://github.com/r0ktlm/shuno/issues" target="_blank" rel="noopener">Issues</a>
+      </span>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

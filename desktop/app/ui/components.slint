@@ -1,0 +1,172 @@
+import { Theme } from "tokens.slint";
+
+export component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <string> variant: "primary"; // "primary" | "outline" | "danger" | "ghost"
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 20px;
+    background: !enabled ? Theme.line
+        : variant == "primary" ? Theme.green
+        : variant == "danger" ? Theme.red
+        : transparent;
+    border-width: variant == "outline" ? 1.5px : 0px;
+    border-color: Theme.green;
+
+    HorizontalLayout {
+        padding-left: variant == "ghost" ? 10px : 20px;
+        padding-right: variant == "ghost" ? 10px : 20px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-family: Theme.font-body;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+            color: !enabled ? Theme.soft
+                : variant == "primary" ? Theme.on-green
+                : variant == "danger" ? Theme.on-red
+                : Theme.green;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    accessible-role: button;
+    accessible-label: root.label;
+}
+
+export component ToggleSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <string> a11y-label: "";
+    callback toggled(bool);
+
+    width: 44px;
+    height: 26px;
+    border-radius: 13px;
+    background: checked ? Theme.green : Theme.line;
+    border-width: checked ? 0px : 1.5px;
+    border-color: Theme.soft;
+
+    Rectangle {
+        x: root.checked ? 22px : 4px;
+        y: 4px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.checked ? Theme.on-green : Theme.surface;
+        animate x { duration: 140ms; easing: ease-out; }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    accessible-role: switch;
+    accessible-label: root.a11y-label;
+    accessible-checked: root.checked;
+}
+
+export component KeyCap inherits Rectangle {
+    in property <string> keys;
+    height: 26px;
+    border-radius: 6px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        Text {
+            text: root.keys;
+            font-family: Theme.font-body;
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.ink;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> is-latin: false;
+    callback clicked();
+
+    height: 46px;
+    horizontal-stretch: 0;
+
+    // Active green segment of the hanging matra line (top = 21px * 0.482 ≈ 10px)
+    if active : Rectangle {
+        x: 0px;
+        y: 10px;
+        width: parent.width;
+        height: 2px;
+        background: Theme.green;
+    }
+
+    HorizontalLayout {
+        padding-top: is-latin ? 7px : 0px;
+        padding-right: 30px;
+        Text {
+            text: root.label;
+            font-family: Theme.font-display;
+            font-size: 21px;
+            font-weight: 600;
+            color: root.active ? Theme.green : Theme.ink;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    accessible-role: tab;
+    accessible-label: root.label;
+}
+
+export component SegmentedOption inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 16px;
+    background: active ? Theme.surface : transparent;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-family: Theme.font-body;
+            font-size: 14px;
+            font-weight: active ? 600 : 400;
+            color: active ? Theme.ink : Theme.soft;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    accessible-role: button;
+    accessible-label: root.label;
+}

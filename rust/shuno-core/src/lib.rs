@@ -183,6 +183,20 @@ impl Engine {
             cache.unload_models();
         }
     }
+
+    /// Override the TinyASR thread count (desktop helper; phone default unchanged).
+    pub fn set_threads(&self, threads: usize) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.set_threads(threads);
+        }
+    }
+
+    /// Refresh model paths after an on-demand download completes.
+    pub fn update_model_paths(&self, paths: ModelPaths) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.update_paths(paths);
+        }
+    }
 }
 
 /// TinyASR library version (`10`).
