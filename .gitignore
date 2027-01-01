@@ -1,0 +1,50 @@
+# Model files (downloaded by scripts/fetch-models, never committed)
+android/app/src/main/assets/models/
+models/
+*.pack
+*.tzf
+*.tzf.gz
+*.onnx
+*.onnx.gz
+*.bin.gz
+
+# Rust build outputs & compiled native libraries
+rust/target/
+android/app/src/main/jniLibs/
+*.so
+
+# Generated UniFFI Kotlin bindings (generated in CI before Gradle)
+android/app/src/main/java/app/shuno/voice/ffi/
+
+# Signing keys, secrets, passwords (only the public test key test.p12 is committed)
+*.pem
+*.key
+*.jks
+*.keystore
+*.p12
+!android/keys/test.p12
+keystore.properties
+local.properties
+.env
+.env.*
+
+# Android & Gradle build outputs
+android/.gradle/
+android/build/
+android/app/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Temporary clones, test outputs & OS/IDE files
+tinyasr-src/
+tmp/
+*.tmp
+*.log
+.idea/
+*.iml
+.gradle/
+.DS_Store
+Thumbs.db
