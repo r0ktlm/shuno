@@ -20,14 +20,14 @@ data class ShunoSettings(
     val numberStyle: String = "as_heard", // as_heard | bangla | english
     val bubbleEnabled: Boolean = false,
     val bubbleSize: String = "normal", // small | normal | large
-    val bubbleShowMode: String = "always", // always | keyboard_only
+    val bubbleShowMode: String = "keyboard_only", // keyboard_only (default) | always
     val silenceAutoStopSecs: Int = 8, // 0 = off
     val vibrateEnabled: Boolean = true,
     val saveTypingHistory: Boolean = false,
     val bubbleSideRight: Boolean = true,
     val bubbleYFraction: Float = 0.45f,
-    val appLanguage: String = "system", // system | bn | en
-    val themeMode: String = "system", // system | light | dark
+    val appLanguage: String = "bn", // bn (default) | en | system
+    val themeMode: String = "light", // light (White default) | dark (Black) | system
     val onboardingDone: Boolean = false,
 )
 
@@ -41,14 +41,14 @@ class SettingsStore(private val context: Context) {
             numberStyle = p[KEY_NUMBER_STYLE] ?: "as_heard",
             bubbleEnabled = p[KEY_BUBBLE_ENABLED] ?: false,
             bubbleSize = p[KEY_BUBBLE_SIZE] ?: "normal",
-            bubbleShowMode = p[KEY_BUBBLE_SHOW_MODE] ?: "always",
+            bubbleShowMode = p[KEY_BUBBLE_SHOW_MODE] ?: "keyboard_only",
             silenceAutoStopSecs = p[KEY_SILENCE_STOP] ?: 8,
             vibrateEnabled = p[KEY_VIBRATE] ?: true,
             saveTypingHistory = p[KEY_SAVE_TYPING] ?: false,
             bubbleSideRight = p[KEY_BUBBLE_RIGHT] ?: true,
             bubbleYFraction = p[KEY_BUBBLE_Y] ?: 0.45f,
-            appLanguage = p[KEY_APP_LANG] ?: "system",
-            themeMode = p[KEY_THEME] ?: "system",
+            appLanguage = p[KEY_APP_LANG] ?: "bn",
+            themeMode = p[KEY_THEME] ?: "light",
             onboardingDone = p[KEY_ONBOARDING_DONE] ?: false,
         )
     }

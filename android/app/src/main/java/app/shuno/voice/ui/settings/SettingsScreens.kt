@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
@@ -20,10 +21,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -50,6 +50,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.shuno.voice.BuildConfig
 import app.shuno.voice.ShunoApp
 import app.shuno.voice.bubble.BubbleService
@@ -67,8 +70,6 @@ import app.shuno.voice.ui.components.ShunoIcons
 import app.shuno.voice.ui.components.ShunoListRow
 import app.shuno.voice.ui.components.ShunoOutlineButton
 import app.shuno.voice.ui.components.ShunoPrimaryButton
-import app.shuno.voice.ui.components.ShunoRadio
-import app.shuno.voice.ui.components.ShunoSectionLabel
 import app.shuno.voice.ui.components.ShunoSegmentedControl
 import app.shuno.voice.ui.components.ShunoSwitch
 import app.shuno.voice.ui.theme.AnekBangla
@@ -82,8 +83,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private const val FEEDBACK_URL = "https://github.com/r0ktlm/shuno/issues/new"
+
 /**
- * S1: Main Settings screen (8 hairline-divided rows matching design/screens).
+ * S1: Main Settings screen.
  */
 @Composable
 fun SettingsScreen(
@@ -97,11 +100,33 @@ fun SettingsScreen(
     val context = LocalContext.current
     val app = context.applicationContext as ShunoApp
     val settings by app.settingsStore.settingsFlow.collectAsState(initial = ShunoSettings())
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    val micOk = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    val overlayOk = Settings.canDrawOverlays(context)
+    fun checkMic() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    fun checkNotif() = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    fun checkOverlay() = Settings.canDrawOverlays(context)
+
+    var micOk by remember { mutableStateOf(checkMic()) }
+    var notifOk by remember { mutableStateOf(checkNotif()) }
+    var overlayOk by remember { mutableStateOf(checkOverlay()) }
     val accOk by ShunoAccessibilityService.connected.collectAsState()
-    val missingCount = listOf(micOk, overlayOk, accOk).count { !it }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                micOk = checkMic()
+                notifOk = checkNotif()
+                overlayOk = checkOverlay()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Floating button works with Accessibility (TYPE_ACCESSIBILITY_OVERLAY) OR Draw Over Apps
+    val floatingOk = accOk || overlayOk
+    val missingCount = listOf(micOk, notifOk, floatingOk).count { !it }
 
     var showRecordingDialog by remember { mutableStateOf(false) }
     var showStorageDialog by remember { mutableStateOf(false) }
@@ -111,9 +136,7 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.bg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(c.bg),
     ) {
         ShunoAppBar(title = t("সেটিংস", "Settings"), onBack = onBack)
 
@@ -187,18 +210,28 @@ fun SettingsScreen(
                     when (settings.appLanguage) {
                         "bn" -> "বাংলা"
                         "en" -> "English"
-                        else -> t("ফোনের মতো", "System")
+                        else -> t("সিস্টেম", "System")
                     }
                 } · ${
                     when (settings.themeMode) {
-                        "light" -> t("হালকা", "Light")
-                        "dark" -> t("গাঢ়", "Dark")
+                        "light" -> t("সাদা", "White")
+                        "dark" -> t("কালো", "Black")
                         else -> t("সিস্টেম", "System")
                     }
                 }",
                 leadingIcon = ShunoIcons.Settings,
                 trailing = { Icon(ShunoIcons.Next, contentDescription = null, tint = c.soft, modifier = Modifier.size(20.dp)) },
                 onClick = { showLangThemeDialog = true },
+            )
+
+            ShunoListRow(
+                title = t("ফিডব্যাক ও নতুন ফিচার জানান", "Send feedback & feature ideas"),
+                subtitle = t("মতামত দিন বা নতুন ফিচারের প্রস্তাব করুন", "Rate, report a bug, or suggest a feature"),
+                leadingIcon = ShunoIcons.Edit,
+                trailing = { Icon(ShunoIcons.Next, contentDescription = null, tint = c.soft, modifier = Modifier.size(20.dp)) },
+                onClick = {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FEEDBACK_URL)))
+                },
             )
 
             ShunoListRow(
@@ -249,9 +282,7 @@ fun FloatingButtonSettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.bg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(c.bg),
     ) {
         ShunoAppBar(title = t("ভাসমান বাটন", "Floating button"), onBack = onBack)
 
@@ -260,7 +291,6 @@ fun FloatingButtonSettingsScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
-            // Fixed diagonal white / charcoal split hero preview (invariant in light & dark mode)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -282,7 +312,7 @@ fun FloatingButtonSettingsScreen(
                 FloatingBubbleBadge(size = previewDp)
             }
 
-            // Master toggle
+            // Master toggle — works if EITHER Accessibility OR Overlay is granted!
             ShunoListRow(
                 title = t("ভাসমান বাটন চালু রাখো", "Show floating button"),
                 subtitle = t("অন্য অ্যাপে কথা বলে লিখতে কাজে লাগে", "Dictate into WhatsApp, Messages, and any app"),
@@ -290,7 +320,8 @@ fun FloatingButtonSettingsScreen(
                     ShunoSwitch(
                         checked = settings.bubbleEnabled,
                         onCheckedChange = { enable ->
-                            if (enable && (!Settings.canDrawOverlays(context) || !ShunoAccessibilityService.connected.value)) {
+                            val hasFloatingPerm = ShunoAccessibilityService.connected.value || Settings.canDrawOverlays(context)
+                            if (enable && !hasFloatingPerm) {
                                 onOpenPermissions()
                                 return@ShunoSwitch
                             }
@@ -303,7 +334,6 @@ fun FloatingButtonSettingsScreen(
                 },
             )
 
-            // Size selector
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
                 Text(t("বাটনের আকার", "Button size"), fontFamily = NotoSansBengali, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = c.ink)
                 Spacer(Modifier.height(10.dp))
@@ -327,23 +357,21 @@ fun FloatingButtonSettingsScreen(
             }
             ShunoDivider()
 
-            // When to show
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
                 Text(t("কখন দেখাবে", "When to show"), fontFamily = NotoSansBengali, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = c.ink)
                 Spacer(Modifier.height(10.dp))
-                val showIdx = if (settings.bubbleShowMode == "keyboard_only") 1 else 0
+                val showIdx = if (settings.bubbleShowMode == "always") 1 else 0
                 ShunoSegmentedControl(
-                    options = listOf(t("সব সময়", "Always"), t("শুধু কীবোর্ড খোলা থাকলে", "With keyboard")),
+                    options = listOf(t("শুধু কীবোর্ড খোলা থাকলে", "With keyboard"), t("সব সময়", "Always")),
                     selectedIndex = showIdx,
                     onSelect = { idx ->
-                        val v = if (idx == 1) "keyboard_only" else "always"
+                        val v = if (idx == 1) "always" else "keyboard_only"
                         scope.launch { app.settingsStore.setBubbleShowMode(v) }
                     },
                 )
             }
             ShunoDivider()
 
-            // Silence auto-stop
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
                 Text(t("চুপ থাকলে নিজে থামবে", "Stop after silence"), fontFamily = NotoSansBengali, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = c.ink)
                 Spacer(Modifier.height(10.dp))
@@ -514,17 +542,17 @@ private fun AppLanguageThemeDialog(onDismiss: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(t("অ্যাপের ভাষা", "App language"), fontFamily = NotoSansBengali, fontSize = 14.sp, color = c.soft)
-                val langs = listOf("system", "bn", "en")
+                val langs = listOf("bn", "en", "system")
                 ShunoSegmentedControl(
-                    options = listOf(t("সিস্টেম", "System"), "বাংলা", "English"),
+                    options = listOf("বাংলা", "English", t("সিস্টেম", "System")),
                     selectedIndex = langs.indexOf(settings.appLanguage).coerceAtLeast(0),
                     onSelect = { idx -> scope.launch { app.settingsStore.setAppLanguage(langs[idx]) } },
                 )
 
                 Text(t("থিম", "Theme"), fontFamily = NotoSansBengali, fontSize = 14.sp, color = c.soft)
-                val themes = listOf("system", "light", "dark")
+                val themes = listOf("light", "dark", "system")
                 ShunoSegmentedControl(
-                    options = listOf(t("সিস্টেম", "System"), t("হালকা", "Light"), t("গাঢ়", "Dark")),
+                    options = listOf(t("সাদা", "White"), t("কালো", "Black"), t("সিস্টেম", "System")),
                     selectedIndex = themes.indexOf(settings.themeMode).coerceAtLeast(0),
                     onSelect = { idx -> scope.launch { app.settingsStore.setThemeMode(themes[idx]) } },
                 )
@@ -581,7 +609,6 @@ private fun AboutAndUpdateDialog(onDismiss: () -> Unit) {
                     color = c.soft,
                 )
 
-                // In-app GitHub Release updater
                 if (downloading) {
                     Text(
                         text = t("আপডেট নামছে… ${n("${(downloadProgress * 100).toInt()}%")}", "Downloading update… ${(downloadProgress * 100).toInt()}%"),
@@ -653,7 +680,17 @@ private fun AboutAndUpdateDialog(onDismiss: () -> Unit) {
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = t("সোর্স কোড", "Source code"),
+                        text = t("ফিডব্যাক দিন", "Send feedback"),
+                        fontFamily = NotoSansBengali,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.green,
+                        modifier = Modifier.clickable {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FEEDBACK_URL)))
+                        },
+                    )
+                    Text(
+                        text = t("সোর্স কোড", "Source"),
                         fontFamily = NotoSansBengali,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -663,7 +700,7 @@ private fun AboutAndUpdateDialog(onDismiss: () -> Unit) {
                         },
                     )
                     Text(
-                        text = t("সমস্যার তথ্য কপি", "Copy problem details"),
+                        text = t("তথ্য কপি", "Copy info"),
                         fontFamily = NotoSansBengali,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,

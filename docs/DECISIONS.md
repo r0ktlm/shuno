@@ -43,5 +43,22 @@ Every deviation from or concrete clarification of `SHUNO_PLAN.md` is recorded he
 2. **Removed post-insert "ফেরত নাও" (Undo) pill on floating button:** Owner found the 4-second Undo pill distracting after inserting text; after insertion, the floating button now shows the 1-second green tick (`Done`) and returns directly to the idle circle.
 3. **Automated `qa-latest` GitHub Pre-release:** Every green build on `main` publishes `shuno-qa-latest.apk` + `.sha256` directly to GitHub Releases so the owner can update in one tap via Shuno's in-app updater without `.zip` files.
 
+---
+
+## 2027-01-02 — Owner v2 Phone-Test Fixes & Product Decisions
+
+1. **Slim APK with on-demand speech language downloads on D1:** Owner requested not bundling large Bangla/English speech models inside the QA/Release APK; instead only core `tinylid.bin` + `silero_vad.onnx` (~5.8 MB) ship in `main/assets/models/`, while Bangla (~35 MB), English (~33 MB), and other languages download on-demand during Onboarding (D1) or Settings → Languages (L1) with live `%` and MB progress. Full models remain bundled in `debug` assets so offline CI emulator instrumented tests continue passing.
+2. **Default UX settings updated per owner request:**
+   - App language default: **Bangla (`bn`)**
+   - Theme default: **White (`light`)** with labels **সাদা / কালো (White / Black)** instead of "হালকা / গাঢ়"
+   - Floating button show mode default: **With keyboard only (`keyboard_only`)**
+3. **Floating button fast-path latency fix:** For single-language modes (including default `bn` and `en`), `BubbleService` now uses the already-streamed live words + `liveHandle.finish()` directly instead of re-transcribing the full WAV from scratch, reducing stop-to-insert latency from ~1–2 s to ~150–250 ms.
+4. **Permissions, Insets, Languages, Home quick menu, and Feedback:**
+   - Applied global `systemBarsPadding()` + `imePadding()` + light/dark bar icon contrast in `MainActivity.kt` so no UI overlaps status or navigation bars.
+   - Added "Allow all" ("সবগুলো অনুমতি দাও") on C1 and fixed false "1 permission remaining" / Settings bubble toggle check (`accOk || overlayOk` + `ON_RESUME` refresh).
+   - Mapped all 80+ TinyASR catalog codes to full human-readable names with code subtitles and live `%` + MB download progress.
+   - Added 3-dot quick Share/Copy/Delete menu directly on Home transcript cards and a "Send feedback / Request feature" entry in Settings & About.
+
+
 
 

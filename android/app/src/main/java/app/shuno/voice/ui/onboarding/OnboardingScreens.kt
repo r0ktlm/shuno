@@ -47,6 +47,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +77,7 @@ import app.shuno.voice.ui.components.ShunoRadio
 import app.shuno.voice.ui.components.ShunoSectionLabel
 import app.shuno.voice.ui.components.ShunoTextButton
 import app.shuno.voice.ui.theme.AnekBangla
+import app.shuno.voice.ui.theme.LocalIsBangla
 import app.shuno.voice.ui.theme.LocalShunoColors
 import app.shuno.voice.ui.theme.NotoSansBengali
 import app.shuno.voice.ui.theme.n
@@ -338,19 +342,49 @@ fun PermissionsScreen(
 ) {
     val c = LocalShunoColors.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val accOn by ShunoAccessibilityService.connected.collectAsState()
-    var micGranted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+
+    fun checkMic() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    fun checkNotif() = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    fun checkOverlay() = Settings.canDrawOverlays(context)
+
+    var micGranted by remember { mutableStateOf(checkMic()) }
+    var notifGranted by remember { mutableStateOf(checkNotif()) }
+    var overlayGranted by remember { mutableStateOf(checkOverlay()) }
+    var allowAllPendingAccessibility by remember { mutableStateOf(false) }
+
+    // Refresh permissions whenever user returns from Android Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                micGranted = checkMic()
+                notifGranted = checkNotif()
+                overlayGranted = checkOverlay()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    var notifGranted by remember {
-        mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        )
-    }
+
+    val floatingOk = accOn || overlayGranted
+    val allGranted = micGranted && notifGranted && floatingOk
 
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifGranted = it }
+    val multiLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        micGranted = result[Manifest.permission.RECORD_AUDIO] ?: checkMic()
+        notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            result[Manifest.permission.POST_NOTIFICATIONS] ?: checkNotif()
+        } else true
+        if (allowAllPendingAccessibility && !accOn && !checkOverlay()) {
+            allowAllPendingAccessibility = false
+            onOpenAccessibilityExplainer()
+        } else {
+            allowAllPendingAccessibility = false
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         Row(
@@ -395,14 +429,35 @@ fun PermissionsScreen(
             icon = ShunoIcons.ButtonIcon,
             title = t("ফ্লোটিং বাটন", "Floating button"),
             subtitle = t("অন্য অ্যাপে বলে লেখার জন্য", "To type by voice in other apps"),
-            granted = accOn || Settings.canDrawOverlays(context),
+            granted = floatingOk,
             actionLabel = t("দেখো", "See how"),
             onClick = onOpenAccessibilityExplainer,
             showDivider = false,
         )
 
         Spacer(Modifier.weight(1f))
-        Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (!allGranted) {
+                ShunoOutlineButton(
+                    text = t("সবগুলো অনুমতি দাও", "Allow all"),
+                    onClick = {
+                        val runtimeNeeded = mutableListOf<String>()
+                        if (!micGranted) runtimeNeeded.add(Manifest.permission.RECORD_AUDIO)
+                        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            runtimeNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        if (runtimeNeeded.isNotEmpty()) {
+                            allowAllPendingAccessibility = !floatingOk
+                            multiLauncher.launch(runtimeNeeded.toTypedArray())
+                        } else if (!floatingOk) {
+                            onOpenAccessibilityExplainer()
+                        }
+                    },
+                )
+            }
             ShunoPrimaryButton(text = t("এগিয়ে যাও", "Continue"), onClick = onContinue)
         }
     }
@@ -565,9 +620,10 @@ fun RestrictedSettingsScreen(onClose: () -> Unit) {
     }
 }
 
-/** D1: Default language chooser (Bangla selected by default per owner preference). */
+/** D1: Default language chooser with on-demand download (Bangla default). */
 @Composable
 fun OnboardingLanguageScreen(
+    app: ShunoApp,
     selectedMode: String,
     onSelectMode: (String) -> Unit,
     onBack: () -> Unit,
@@ -575,6 +631,79 @@ fun OnboardingLanguageScreen(
     onContinue: () -> Unit,
 ) {
     val c = LocalShunoColors.current
+    val isBn = LocalIsBangla.current
+    val scope = rememberCoroutineScope()
+
+    var bnInstalled by remember { mutableStateOf(app.modelStore.isBnInstalled()) }
+    var enInstalled by remember { mutableStateOf(app.modelStore.isEnInstalled()) }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    var progressLabel by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                bnInstalled = app.modelStore.isBnInstalled()
+                enInstalled = app.modelStore.isEnInstalled()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val neededCodes = remember(selectedMode, bnInstalled, enInstalled) {
+        when (selectedMode) {
+            "bn" -> if (bnInstalled) emptyList() else listOf("bn")
+            "en" -> if (enInstalled) emptyList() else listOf("en")
+            else -> buildList {
+                if (!bnInstalled) add("bn")
+                if (!enInstalled) add("en")
+            }
+        }
+    }
+    val selectedReady = neededCodes.isEmpty()
+    val approxMb = neededCodes.sumOf { if (it == "bn") 35 else 33 }
+
+    fun startSelectedDownload() {
+        if (downloading || neededCodes.isEmpty()) return
+        downloading = true
+        errorMsg = null
+        progress = 0.02f
+        scope.launch {
+            try {
+                val totalPacks = neededCodes.size
+                neededCodes.forEachIndexed { idx, code ->
+                    val pack = app.languageCatalog.findPackForCode(code)
+                        ?: throw IllegalStateException("Pack not found for $code")
+                    val langTitle = if (code == "bn") (if (isBn) "বাংলা" else "Bangla") else "English"
+                    app.languageCatalog.downloadAndInstallPack(pack) { dp ->
+                        val overall = (idx.toFloat() + dp.fraction) / totalPacks.toFloat()
+                        progress = overall
+                        val pct = (overall * 100).toInt().coerceIn(0, 100)
+                        val dlMb = dp.downloadedBytes / (1024.0 * 1024.0)
+                        val totMb = dp.totalBytes / (1024.0 * 1024.0)
+                        progressLabel = if (dp.verifying) {
+                            if (isBn) "$langTitle যাচাই করা হচ্ছে… $pct%" else "Verifying $langTitle… $pct%"
+                        } else {
+                            val mbStr = String.format("%.1f / %.1f MB", dlMb, totMb)
+                            if (isBn) "$langTitle নামছে… $pct% · $mbStr" else "Downloading $langTitle… $pct% · $mbStr"
+                        }
+                    }
+                    bnInstalled = app.modelStore.isBnInstalled()
+                    enInstalled = app.modelStore.isEnInstalled()
+                }
+                app.engineHost.refreshEngine()
+                downloading = false
+                onContinue()
+            } catch (t: Throwable) {
+                downloading = false
+                errorMsg = t.message ?: (if (isBn) "ডাউনলোড ব্যর্থ হয়েছে" else "Download failed")
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(c.bg)) {
         Row(
             modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
@@ -592,35 +721,79 @@ fun OnboardingLanguageScreen(
             color = c.ink,
             modifier = Modifier.padding(horizontal = 20.dp),
         )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = t("একবার নামিয়ে নিলে এরপর ১০০% অফলাইনে চলবে।", "Download once — works 100% offline afterwards."),
+            fontSize = 14.sp,
+            color = c.soft,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
         Spacer(Modifier.height(14.dp))
 
         LangChoiceRow(
             selected = selectedMode == "bn",
             title = t("শুধু বাংলা", "বাংলা only"),
-            subtitle = t("ডিফল্ট · দ্রুত বাংলা লেখা", "Default · fast Bangla typing"),
-            onClick = { onSelectMode("bn") },
+            subtitle = if (bnInstalled) {
+                t("ডিফল্ট · ফোনে নামানো আছে", "Default · Installed on phone")
+            } else {
+                t("ডিফল্ট · প্রায় ৩৫ MB নামাতে হবে", "Default · ~35 MB download")
+            },
+            onClick = { if (!downloading) onSelectMode("bn") },
         )
         LangChoiceRow(
             selected = selectedMode == "smart",
             title = t("স্মার্ট: বাংলা + English", "Smart: বাংলা + English"),
-            subtitle = t("দুই ভাষা মিশিয়ে বলো। যেটা যে ভাষার, সেভাবেই লেখা হবে।", "Mix both. Each is written in its own language."),
-            onClick = { onSelectMode("smart") },
+            subtitle = if (bnInstalled && enInstalled) {
+                t("দুই ভাষাই ফোনে নামানো আছে", "Both languages installed")
+            } else {
+                t("দুই ভাষা মিশিয়ে বলো · প্রায় ৬৮ MB", "Mix both languages · ~68 MB download")
+            },
+            onClick = { if (!downloading) onSelectMode("smart") },
         )
         LangChoiceRow(
             selected = selectedMode == "en",
             title = t("শুধু English", "English only"),
-            subtitle = null,
-            onClick = { onSelectMode("en") },
+            subtitle = if (enInstalled) {
+                t("ফোনে নামানো আছে", "Installed on phone")
+            } else {
+                t("প্রায় ৩৩ MB নামাতে হবে", "~33 MB download")
+            },
+            onClick = { if (!downloading) onSelectMode("en") },
             showDivider = false,
         )
 
-        Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(ShunoIcons.Check, contentDescription = null, tint = c.green, modifier = Modifier.size(20.dp))
-            Text(t("বাংলা ও English ইনস্টল করা আছে", "বাংলা and English are installed"), color = c.green, fontSize = 14.sp)
+        if (downloading) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(n(progressLabel), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.green)
+                MatraWave(
+                    modifier = Modifier.fillMaxWidth().height(18.dp),
+                    mode = MatraMode.PROGRESS,
+                    color = c.green,
+                    progress = progress,
+                    strokeWidth = 3.dp,
+                )
+            }
+        } else if (selectedReady) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(ShunoIcons.Check, contentDescription = null, tint = c.green, modifier = Modifier.size(20.dp))
+                Text(t("নির্বাচিত ভাষা ফোনে প্রস্তুত আছে", "Selected language is ready offline"), color = c.green, fontSize = 14.sp)
+            }
+        }
+
+        errorMsg?.let { err ->
+            Text(
+                text = err,
+                color = c.red,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
         }
 
         Spacer(Modifier.weight(1f))
@@ -629,8 +802,25 @@ fun OnboardingLanguageScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            ShunoPrimaryButton(text = t("এগিয়ে যাও", "Continue"), onClick = onContinue)
-            ShunoTextButton(text = t("আরও ভাষা নামাও", "Get more languages"), onClick = onMoreLanguages)
+            if (selectedReady) {
+                ShunoPrimaryButton(text = t("এগিয়ে যাও", "Continue"), onClick = onContinue)
+            } else {
+                ShunoPrimaryButton(
+                    text = if (downloading) {
+                        t("নামানো হচ্ছে…", "Downloading…")
+                    } else {
+                        t("ডাউনলোড করো (~${n("$approxMb")} MB)", "Download (~$approxMb MB)")
+                    },
+                    enabled = !downloading,
+                    onClick = { startSelectedDownload() },
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ShunoTextButton(text = t("আরও ভাষা", "More languages"), onClick = onMoreLanguages)
+                if (!selectedReady && !downloading) {
+                    ShunoTextButton(text = t("পরে নামাবো", "Skip for now"), onClick = onContinue, color = c.soft)
+                }
+            }
         }
     }
 }
@@ -694,6 +884,15 @@ fun TryItScreen(
     }
 
     fun startTry() {
+        val isBnNow = context.resources.configuration.locales[0].language == "bn"
+        if (!app.modelStore.isModeReady(selectedMode)) {
+            finalResult = if (isBnNow) {
+                "আগে ভাষা ডাউনলোড করতে হবে (পিছনে গিয়ে ডাউনলোড করো অথবা সেটিংস → ভাষা)।"
+            } else {
+                "Please download the language pack first (go back or open Settings → Languages)."
+            }
+            return
+        }
         scope.launch {
             committed = ""
             partial = ""
@@ -709,7 +908,7 @@ fun TryItScreen(
                 val words = mutableListOf<WordOut>()
                 consumerJob = launch(Dispatchers.IO) {
                     while (isActive || mic.liveQueue.isNotEmpty()) {
-                        val chunk = mic.liveQueue.poll(120L, TimeUnit.MILLISECONDS)
+                        val chunk = mic.liveQueue.poll(40L, TimeUnit.MILLISECONDS)
                         if (chunk != null) {
                             val upd = handle.push(chunk)
                             if (upd.committed.isNotEmpty()) {
@@ -720,7 +919,12 @@ fun TryItScreen(
                             withContext(Dispatchers.Main) { partial = upd.partial }
                         } else if (!listening) break
                     }
-                    handle.finish()
+                    val tail = handle.finish()
+                    if (tail.committed.isNotEmpty()) {
+                        words.addAll(tail.committed)
+                        val j = EngineHost.joinWords(words)
+                        withContext(Dispatchers.Main) { committed = j; partial = "" }
+                    }
                 }
             } catch (_: Throwable) {
                 listening = false

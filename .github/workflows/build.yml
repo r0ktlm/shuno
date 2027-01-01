@@ -170,10 +170,15 @@ jobs:
       - name: Fetch models & bundled test WAV
         run: |
           set -euo pipefail
-          bash scripts/fetch-models.sh --assets
+          # Full models + test WAV only in debug flavor (for offline KVM emulator instrumented tests)
+          bash scripts/fetch-models.sh --assets-dir android/app/src/debug/assets/models
+          mkdir -p android/app/src/main/assets/models
+          # Slim QA/Release APK: only tiny core LID + VAD (~5.8 MB); speech languages download on-demand on D1/L1
+          cp android/app/src/debug/assets/models/tinylid.bin.pack android/app/src/main/assets/models/
+          cp android/app/src/debug/assets/models/silero_vad.onnx.pack android/app/src/main/assets/models/
           bash scripts/fetch-test-audio.sh models/testdata
-          mkdir -p android/app/src/main/assets/test
-          cp models/testdata/mixed/mixed_bn_en.wav android/app/src/main/assets/test/sample_mixed.wav
+          mkdir -p android/app/src/debug/assets/test
+          cp models/testdata/mixed/mixed_bn_en.wav android/app/src/debug/assets/test/sample_mixed.wav
 
       - name: Build Rust .so libraries, generate UniFFI Kotlin bindings, verify 16 KB alignment
         run: bash scripts/build-rust.sh

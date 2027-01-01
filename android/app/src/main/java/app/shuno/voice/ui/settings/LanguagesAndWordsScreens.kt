@@ -15,10 +15,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.shuno.voice.ShunoApp
+import app.shuno.voice.core.DownloadProgress
 import app.shuno.voice.core.LanguageCatalog
 import app.shuno.voice.core.LanguagePackInfo
 import app.shuno.voice.data.ShunoSettings
@@ -58,7 +56,6 @@ import app.shuno.voice.ui.components.ShunoAppBar
 import app.shuno.voice.ui.components.ShunoDivider
 import app.shuno.voice.ui.components.ShunoIconButton
 import app.shuno.voice.ui.components.ShunoIcons
-import app.shuno.voice.ui.components.ShunoPrimaryButton
 import app.shuno.voice.ui.components.ShunoSectionLabel
 import app.shuno.voice.ui.components.ShunoSegmentedControl
 import app.shuno.voice.ui.components.ShunoTextButton
@@ -73,7 +70,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * L1: Languages screen (built-in Bangla + English, downloadable packs from TinyASR catalog).
+ * L1: Languages screen — full human-readable language names as primary title, language codes below,
+ * and live percentage + MB download progress alongside the MatraWave animation.
  */
 @Composable
 fun LanguagesScreen(onBack: () -> Unit) {
@@ -86,7 +84,7 @@ fun LanguagesScreen(onBack: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var packs by remember { mutableStateOf<List<LanguagePackInfo>>(emptyList()) }
     var downloadingFile by remember { mutableStateOf<String?>(null) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadProgress by remember { mutableStateOf(DownloadProgress(0f, 0L, 0L)) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var meteredConfirmPack by remember { mutableStateOf<LanguagePackInfo?>(null) }
     var deleteConfirmPack by remember { mutableStateOf<LanguagePackInfo?>(null) }
@@ -107,19 +105,20 @@ fun LanguagesScreen(onBack: () -> Unit) {
     fun startDownload(pack: LanguagePackInfo) {
         downloadJob?.cancel()
         downloadingFile = pack.fileName
-        downloadProgress = 0.02f
+        downloadProgress = DownloadProgress(0.02f, 0L, 0L)
         downloadJob = scope.launch {
             try {
                 app.languageCatalog.downloadAndInstallPack(pack) { p ->
                     downloadProgress = p
                 }
+                app.engineHost.refreshEngine()
                 reload()
                 Toast.makeText(context, if (isBn) "ভাষা নামানো হয়েছে" else "Language installed", Toast.LENGTH_SHORT).show()
             } catch (t: Throwable) {
                 Toast.makeText(context, t.message ?: "Download failed", Toast.LENGTH_LONG).show()
             } finally {
                 downloadingFile = null
-                downloadProgress = 0f
+                downloadProgress = DownloadProgress(0f, 0L, 0L)
             }
         }
     }
@@ -141,9 +140,7 @@ fun LanguagesScreen(onBack: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.bg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(c.bg),
     ) {
         ShunoAppBar(title = t("ভাষা", "Languages"), onBack = onBack)
 
@@ -179,42 +176,39 @@ fun LanguagesScreen(onBack: () -> Unit) {
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            item { ShunoSectionLabel(t("ফোনে আছে", "On this phone")) }
+            if (installed.isNotEmpty()) {
+                item { ShunoSectionLabel(t("ফোনে আছে (অফলাইন)", "On this phone (offline)")) }
 
-            items(installed, key = { "inst_${it.fileName}" }) { pack ->
-                val names = pack.languages.map { LanguageCatalog.nativeName(it) }
-                val primary = names.joinToString(" · ") { it.first }
-                val secondary = if (pack.isBuiltIn) {
-                    t("অ্যাপের সাথে আছে", "Included with Shuno")
-                } else {
+                items(installed, key = { "inst_${it.fileName}" }) { pack ->
+                    val primary = LanguageCatalog.displayTitle(pack.languages)
+                    val codes = LanguageCatalog.displayCodes(pack.languages)
                     val mb = (pack.installedSizeBytes / (1024.0 * 1024.0)).let { "%.0f MB".format(it) }
-                    "${names.joinToString(", ") { it.second }} · $mb"
-                }
+                    val secondary = "$codes · $mb"
 
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(primary, fontFamily = NotoSansBengali, fontWeight = FontWeight.Medium, fontSize = 16.sp, color = c.ink)
-                            Text(secondary, fontFamily = NotoSansBengali, fontSize = 13.sp, color = c.soft)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(primary, fontFamily = NotoSansBengali, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = c.ink)
+                                Text(secondary, fontFamily = NotoSansBengali, fontSize = 13.sp, color = c.soft)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(ShunoIcons.Check, contentDescription = null, tint = c.green, modifier = Modifier.size(18.dp))
+                                ShunoIconButton(
+                                    icon = ShunoIcons.Trash,
+                                    contentDescription = t("মুছো", "Remove"),
+                                    tint = c.soft,
+                                    onClick = { deleteConfirmPack = pack },
+                                )
+                            }
                         }
-                        if (pack.isBuiltIn) {
-                            Icon(ShunoIcons.Check, contentDescription = null, tint = c.green, modifier = Modifier.size(20.dp))
-                        } else {
-                            ShunoIconButton(
-                                icon = ShunoIcons.Trash,
-                                contentDescription = t("মুছো", "Remove"),
-                                tint = c.soft,
-                                onClick = { deleteConfirmPack = pack },
-                            )
-                        }
+                        ShunoDivider()
                     }
-                    ShunoDivider()
                 }
             }
 
@@ -222,9 +216,8 @@ fun LanguagesScreen(onBack: () -> Unit) {
                 item { ShunoSectionLabel(t("নামানো যায় (ইন্টারনেট লাগবে)", "Available to download")) }
 
                 items(available, key = { "avail_${it.fileName}" }) { pack ->
-                    val names = pack.languages.map { LanguageCatalog.nativeName(it) }
-                    val primary = names.joinToString(" · ") { it.first }
-                    val secondary = names.joinToString(", ") { it.second }
+                    val primary = LanguageCatalog.displayTitle(pack.languages)
+                    val codes = LanguageCatalog.displayCodes(pack.languages)
                     val isThisDownloading = downloadingFile == pack.fileName
 
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -236,15 +229,33 @@ fun LanguagesScreen(onBack: () -> Unit) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(primary, fontFamily = NotoSansBengali, fontWeight = FontWeight.Medium, fontSize = 16.sp, color = c.ink)
-                                Text(secondary, fontFamily = NotoSansBengali, fontSize = 13.sp, color = c.soft)
+                                Text(primary, fontFamily = NotoSansBengali, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = c.ink)
+                                Text(codes, fontFamily = NotoSansBengali, fontSize = 13.sp, color = c.soft)
                                 if (isThisDownloading) {
                                     Spacer(Modifier.height(8.dp))
+                                    val pct = (downloadProgress.fraction * 100).toInt().coerceIn(0, 100)
+                                    val progressText = if (downloadProgress.verifying) {
+                                        t("যাচাই করা হচ্ছে… ${n("$pct")}%", "Verifying… $pct%")
+                                    } else if (downloadProgress.totalBytes > 0L) {
+                                        val dlMb = downloadProgress.downloadedBytes / (1024.0 * 1024.0)
+                                        val totMb = downloadProgress.totalBytes / (1024.0 * 1024.0)
+                                        n("$pct% · %.1f / %.1f MB".format(dlMb, totMb))
+                                    } else {
+                                        n("$pct%")
+                                    }
+                                    Text(
+                                        text = progressText,
+                                        fontFamily = NotoSansBengali,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = c.green,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
                                     MatraWave(
                                         modifier = Modifier.fillMaxWidth().height(16.dp),
                                         mode = MatraMode.PROGRESS,
                                         color = c.green,
-                                        progress = downloadProgress,
+                                        progress = downloadProgress.fraction,
                                         strokeWidth = 3.dp,
                                     )
                                 }
@@ -288,7 +299,7 @@ fun LanguagesScreen(onBack: () -> Unit) {
             title = { Text(t("মোবাইল ডেটা দিয়ে নামাবে?", "Download on mobile data?"), fontFamily = AnekBangla, color = c.ink) },
             text = {
                 Text(
-                    t("একটি ভাষার প্যাক প্রায় ৫০–৮০ MB হতে পারে।", "A language pack is typically around 50–80 MB."),
+                    t("একটি ভাষার প্যাক প্রায় ৩৫–৫০ MB হতে পারে।", "A language pack is typically around 35–50 MB."),
                     fontFamily = NotoSansBengali,
                     color = c.soft,
                 )
@@ -327,6 +338,7 @@ fun LanguagesScreen(onBack: () -> Unit) {
                         deleteConfirmPack = null
                         scope.launch {
                             app.languageCatalog.deletePack(pack)
+                            app.engineHost.refreshEngine()
                             reload()
                         }
                     },
@@ -356,13 +368,12 @@ fun MyWordsScreen(onBack: () -> Unit) {
     val replacements by app.repository.observeReplacements().collectAsState(initial = emptyList())
     val settings by app.settingsStore.settingsFlow.collectAsState(initial = ShunoSettings())
 
-    var tabIndex by remember { mutableIntStateOf(0) } // 0 = Teach, 1 = Replace
+    var tabIndex by remember { mutableIntStateOf(0) }
     var showAddDialog by remember { mutableStateOf(false) }
     var inputWord by remember { mutableStateOf("") }
     var inputFrom by remember { mutableStateOf("") }
     var inputTo by remember { mutableStateOf("") }
 
-    // 5-second Undo state
     var undoMessage by remember { mutableStateOf<String?>(null) }
     var undoAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -384,9 +395,7 @@ fun MyWordsScreen(onBack: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.bg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(c.bg),
     ) {
         ShunoAppBar(
             title = t("আমার শব্দ", "My words"),
@@ -552,7 +561,6 @@ fun MyWordsScreen(onBack: () -> Unit) {
             }
         }
 
-        // Undo bar
         undoMessage?.let { msg ->
             Row(
                 modifier = Modifier

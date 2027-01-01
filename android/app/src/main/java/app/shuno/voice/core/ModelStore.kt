@@ -11,19 +11,21 @@ data class BuiltInModelSpec(
     val assetName: String,
     val outputName: String,
     val expectedUnpackedBytes: Long,
+    val requiredInAssets: Boolean,
 )
 
 class InsufficientStorageException(val neededMb: Long) :
-    Exception("Need at least $neededMb MB of free storage to unpack built-in speech models.")
+    Exception("Need at least $neededMb MB of free storage to unpack speech models.")
 
 class ModelStore(private val context: Context) {
 
     companion object {
         val BUILT_IN_MODELS = listOf(
-            BuiltInModelSpec("bn.tzf.pack", "bn.tzf", 40_115_488L),
-            BuiltInModelSpec("en-ru-uk.tzf.pack", "en-ru-uk.tzf", 38_257_705L),
-            BuiltInModelSpec("tinylid.bin.pack", "tinylid.bin", 4_443_098L),
-            BuiltInModelSpec("silero_vad.onnx.pack", "silero_vad.onnx", 2_204_103L),
+            BuiltInModelSpec("tinylid.bin.pack", "tinylid.bin", 4_443_098L, requiredInAssets = true),
+            BuiltInModelSpec("silero_vad.onnx.pack", "silero_vad.onnx", 2_204_103L, requiredInAssets = true),
+            // Bundled in debug builds for offline CI emulator tests; downloaded on-demand in QA/Release builds
+            BuiltInModelSpec("bn.tzf.pack", "bn.tzf", 40_115_488L, requiredInAssets = false),
+            BuiltInModelSpec("en-ru-uk.tzf.pack", "en-ru-uk.tzf", 38_257_705L, requiredInAssets = false),
         )
         private const val SAFETY_MARGIN_BYTES = 32L * 1024L * 1024L
     }
@@ -31,19 +33,52 @@ class ModelStore(private val context: Context) {
     val modelsDir: File
         get() = File(context.filesDir, "models").apply { mkdirs() }
 
+    private fun bundledAssetNames(): Set<String> = try {
+        context.assets.list("models")?.toSet() ?: emptySet()
+    } catch (_: Throwable) {
+        emptySet()
+    }
+
     fun areBuiltInModelsReady(): Boolean {
         val dir = modelsDir
+        val assets = bundledAssetNames()
         return BUILT_IN_MODELS.all { spec ->
-            val f = File(dir, spec.outputName)
-            f.isFile && f.length() == spec.expectedUnpackedBytes
+            if (!spec.requiredInAssets && spec.assetName !in assets) {
+                true
+            } else {
+                val f = File(dir, spec.outputName)
+                f.isFile && f.length() == spec.expectedUnpackedBytes
+            }
         }
+    }
+
+    fun isBnInstalled(): Boolean {
+        val f = File(modelsDir, "bn.tzf")
+        return f.isFile && f.length() > 100_000L
+    }
+
+    fun isEnInstalled(): Boolean {
+        val f = File(modelsDir, "en-ru-uk.tzf")
+        return f.isFile && f.length() > 100_000L
+    }
+
+    fun isModeReady(mode: String): Boolean = when (mode) {
+        "bn" -> isBnInstalled()
+        "en" -> isEnInstalled()
+        "smart" -> isBnInstalled() && isEnInstalled()
+        else -> true
     }
 
     fun unpackBuiltInModels(onProgress: (Float, String) -> Unit = { _, _ -> }): Long {
         val t0 = System.nanoTime()
         val dir = modelsDir
+        val assets = bundledAssetNames()
 
-        val missingBytes = BUILT_IN_MODELS.sumOf { spec ->
+        val specsToUnpack = BUILT_IN_MODELS.filter { spec ->
+            spec.requiredInAssets || spec.assetName in assets
+        }
+
+        val missingBytes = specsToUnpack.sumOf { spec ->
             val f = File(dir, spec.outputName)
             if (f.isFile && f.length() == spec.expectedUnpackedBytes) 0L else spec.expectedUnpackedBytes
         }
@@ -58,14 +93,14 @@ class ModelStore(private val context: Context) {
         }
 
         val buf = ByteArray(64 * 1024)
-        BUILT_IN_MODELS.forEachIndexed { index, spec ->
+        specsToUnpack.forEachIndexed { index, spec ->
             val dest = File(dir, spec.outputName)
             if (dest.isFile && dest.length() == spec.expectedUnpackedBytes) {
-                onProgress((index + 1).toFloat() / BUILT_IN_MODELS.size, spec.outputName)
+                onProgress((index + 1).toFloat() / specsToUnpack.size, spec.outputName)
                 return@forEachIndexed
             }
 
-            onProgress(index.toFloat() / BUILT_IN_MODELS.size, spec.outputName)
+            onProgress(index.toFloat() / specsToUnpack.size, spec.outputName)
             val tmp = File(dir, "${spec.outputName}.tmp")
             if (tmp.exists()) tmp.delete()
 
@@ -95,7 +130,7 @@ class ModelStore(private val context: Context) {
                 tmp.delete()
                 throw IllegalStateException("Failed to rename ${tmp.name} to ${dest.name}")
             }
-            onProgress((index + 1).toFloat() / BUILT_IN_MODELS.size, spec.outputName)
+            onProgress((index + 1).toFloat() / specsToUnpack.size, spec.outputName)
         }
 
         return (System.nanoTime() - t0) / 1_000_000L
@@ -103,9 +138,11 @@ class ModelStore(private val context: Context) {
 
     fun builtInModelPaths(): ModelPaths {
         val dir = modelsDir
+        val bnFile = File(dir, "bn.tzf")
+        val enFile = File(dir, "en-ru-uk.tzf")
         return ModelPaths(
-            bn = File(dir, "bn.tzf").absolutePath,
-            en = File(dir, "en-ru-uk.tzf").absolutePath,
+            bn = bnFile.takeIf { it.isFile && it.length() > 100_000L }?.absolutePath,
+            en = enFile.takeIf { it.isFile && it.length() > 100_000L }?.absolutePath,
             lid = File(dir, "tinylid.bin").absolutePath,
             vad = File(dir, "silero_vad.onnx").absolutePath,
         )

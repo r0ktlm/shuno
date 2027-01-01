@@ -1,8 +1,13 @@
 package app.shuno.voice.ui.home
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -25,6 +30,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -285,60 +292,123 @@ fun HomeScreen(
                 grouped.forEach { (header, rows) ->
                     item(key = "hdr_$header") { ShunoSectionLabel(header) }
                     items(rows, key = { it.id }) { item ->
-                        Column(
+                        var rowMenuOpen by remember { mutableStateOf(false) }
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .combinedClickable(
                                     onClick = { onOpenTranscript(item.id) },
                                     onLongClick = { deleteCandidate = item },
                                 )
-                                .padding(horizontal = 20.dp, vertical = 13.dp),
+                                .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = item.title,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 16.sp,
-                                color = c.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (item.status == "PROCESSING") {
-                                val pct = (item.progress * 100).toInt().coerceIn(0, 99)
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = t("লেখা হচ্ছে, ${n("$pct")}%", "Writing, $pct%"),
-                                    fontSize = 14.sp,
-                                    color = c.soft,
+                                    text = item.title,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 16.sp,
+                                    color = c.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                MatraWave(
-                                    modifier = Modifier.fillMaxWidth().height(16.dp).padding(vertical = 2.dp),
-                                    mode = MatraMode.PROGRESS,
-                                    progress = item.progress,
-                                    color = c.green,
-                                    strokeWidth = 2.5.dp,
-                                    amplitudeFraction = 0.38f,
-                                )
-                            } else {
-                                val preview = when (item.status) {
-                                    "FAILED" -> t("আবার চেষ্টা দরকার", "Needs attention")
-                                    else -> item.previewText ?: ""
-                                }
-                                if (preview.isNotEmpty()) {
+                                if (item.status == "PROCESSING") {
+                                    val pct = (item.progress * 100).toInt().coerceIn(0, 99)
                                     Text(
-                                        text = preview,
+                                        text = t("লেখা হচ্ছে, ${n("$pct")}%", "Writing, $pct%"),
                                         fontSize = 14.sp,
-                                        color = if (item.status == "FAILED") c.red else c.soft,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        color = c.soft,
+                                    )
+                                    MatraWave(
+                                        modifier = Modifier.fillMaxWidth().height(16.dp).padding(vertical = 2.dp),
+                                        mode = MatraMode.PROGRESS,
+                                        progress = item.progress,
+                                        color = c.green,
+                                        strokeWidth = 2.5.dp,
+                                        amplitudeFraction = 0.38f,
+                                    )
+                                } else {
+                                    val preview = when (item.status) {
+                                        "FAILED" -> t("আবার চেষ্টা দরকার", "Needs attention")
+                                        else -> item.previewText ?: ""
+                                    }
+                                    if (preview.isNotEmpty()) {
+                                        Text(
+                                            text = preview,
+                                            fontSize = 14.sp,
+                                            color = if (item.status == "FAILED") c.red else c.soft,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                val typeStr = if (item.type == "IMPORT") t("ফাইল", "File") else t("রেকর্ড", "Recording")
+                                Text(
+                                    text = "${formatDuration(item.durationMs, isBn)} · $typeStr",
+                                    fontSize = 13.sp,
+                                    color = c.soft,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+
+                            Box {
+                                ShunoIconButton(
+                                    icon = ShunoIcons.More,
+                                    contentDescription = t("আরও", "More"),
+                                    tint = c.soft,
+                                    onClick = { rowMenuOpen = true },
+                                )
+                                DropdownMenu(
+                                    expanded = rowMenuOpen,
+                                    onDismissRequest = { rowMenuOpen = false },
+                                    modifier = Modifier.background(c.surface),
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(t("শেয়ার করো", "Share"), fontFamily = NotoSansBengali, color = c.ink) },
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            scope.launch {
+                                                val paras = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                                    app.database.shunoDao().getParagraphs(item.id)
+                                                }
+                                                val fullText = paras.joinToString("\n\n") { it.text }.ifBlank { item.previewText.orEmpty() }
+                                                if (fullText.isNotBlank()) {
+                                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_SUBJECT, item.title)
+                                                        putExtra(Intent.EXTRA_TEXT, fullText)
+                                                    }
+                                                    context.startActivity(Intent.createChooser(send, if (isBn) "শেয়ার করো" else "Share"))
+                                                }
+                                            }
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(t("কপি করো", "Copy text"), fontFamily = NotoSansBengali, color = c.ink) },
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            scope.launch {
+                                                val paras = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                                    app.database.shunoDao().getParagraphs(item.id)
+                                                }
+                                                val fullText = paras.joinToString("\n\n") { it.text }.ifBlank { item.previewText.orEmpty() }
+                                                if (fullText.isNotBlank()) {
+                                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                    cm.setPrimaryClip(ClipData.newPlainText("Shuno", fullText))
+                                                    Toast.makeText(context, if (isBn) "কপি করা হয়েছে" else "Copied", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(t("মুছে ফেলো", "Delete"), fontFamily = NotoSansBengali, color = c.red) },
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            deleteCandidate = item
+                                        },
                                     )
                                 }
                             }
-                            val typeStr = if (item.type == "IMPORT") t("ফাইল", "File") else t("রেকর্ড", "Recording")
-                            Text(
-                                text = "${formatDuration(item.durationMs, isBn)} · $typeStr",
-                                fontSize = 13.sp,
-                                color = c.soft,
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
                         }
                         ShunoDivider()
                     }

@@ -36,12 +36,19 @@ data class LanguagePackInfo(
     val installedSizeBytes: Long,
 )
 
+data class DownloadProgress(
+    val fraction: Float,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val verifying: Boolean = false,
+)
+
 /**
- * Manages TinyASR's extra language catalog (Section 7):
- * - Ships offline copy in assets/models_catalog.json
+ * Manages TinyASR's language catalog (Section 7 + on-demand bn/en download):
+ * - Ships offline catalog in assets/models_catalog.json
  * - Applies TinyASR's version rule: highest version <= engineVersion()
- * - Supports HTTP Range resumable downloads, unpack + load test verification, and safe deletion
- * - Never allows deleting bn, en, tinylid, or silero_vad
+ * - Supports HTTP Range resumable downloads, live byte/percent progress, unpack + TinyASR load check, and deletion
+ * - Protects core system models (tinylid, silero_vad)
  */
 class LanguageCatalog(
     private val context: Context,
@@ -66,7 +73,6 @@ class LanguageCatalog(
     }
 
     fun filterByVersionRule(entries: List<CatalogEntry>, maxEngineVersion: Int): List<LanguagePackInfo> {
-        // Keep only speech models (skip tinylid, tinypar, silero-vad) with version <= maxEngineVersion
         val bestByLang = mutableMapOf<String, CatalogEntry>()
         for (e in entries) {
             if (e.version > maxEngineVersion) continue
@@ -79,7 +85,6 @@ class LanguageCatalog(
             }
         }
 
-        // Deduplicate by model file name so multi-language packs appear once
         val byFile = linkedMapOf<String, CatalogEntry>()
         for (e in bestByLang.values) {
             val fname = e.model.substringAfterLast('/').removeSuffix(".gz")
@@ -89,21 +94,32 @@ class LanguageCatalog(
         }
 
         val dir = modelStore.modelsDir
-        return byFile.map { (fname, entry) ->
-            val builtIn = fname in BUILT_IN_PROTECTED
+        val packs = byFile.map { (fname, entry) ->
             val file = File(dir, fname)
-            val installed = builtIn || (file.isFile && file.length() > 100_000L)
+            val installed = file.isFile && file.length() > 100_000L
             LanguagePackInfo(
                 fileName = fname,
                 url = entry.model,
                 version = entry.version,
                 languages = entry.languages,
-                isBuiltIn = builtIn,
+                isBuiltIn = false,
                 isInstalled = installed,
                 installedSizeBytes = if (file.isFile) file.length() else 0L,
             )
         }
+        // Sort Bangla first, then English, then alphabetical
+        return packs.sortedWith(
+            compareBy<LanguagePackInfo>(
+                { if ("bn" in it.languages) 0 else if ("en" in it.languages) 1 else 2 },
+                { displayTitle(it.languages) },
+            )
+        )
     }
+
+    fun findPackForCode(code: String): LanguagePackInfo? =
+        loadOfflineCatalog().firstOrNull { pack ->
+            pack.languages.any { it.equals(code, ignoreCase = true) }
+        }
 
     fun findInstalledModelFile(code: String): File? {
         val pack = loadOfflineCatalog().firstOrNull { pack ->
@@ -115,8 +131,11 @@ class LanguageCatalog(
 
     suspend fun downloadAndInstallPack(
         pack: LanguagePackInfo,
-        onProgress: (Float) -> Unit,
+        onProgress: (DownloadProgress) -> Unit,
     ) = withContext(Dispatchers.IO) {
+        if (!modelStore.areBuiltInModelsReady()) {
+            modelStore.unpackBuiltInModels()
+        }
         val dir = modelStore.modelsDir
         val partFile = File(dir, "${pack.fileName}.gz.part")
         val existingBytes = if (partFile.isFile) partFile.length() else 0L
@@ -126,6 +145,7 @@ class LanguageCatalog(
             reqBuilder.header("Range", "bytes=$existingBytes-")
         }
 
+        var finalTotal = existingBytes
         client.newCall(reqBuilder.build()).execute().use { resp ->
             val append = resp.code == 206 && existingBytes > 0L
             if (!resp.isSuccessful && resp.code != 206) {
@@ -134,6 +154,7 @@ class LanguageCatalog(
             val body = resp.body ?: throw IllegalStateException("Empty download body")
             val contentLen = body.contentLength().coerceAtLeast(1L)
             val total = if (append) existingBytes + contentLen else contentLen
+            finalTotal = total
             var written = if (append) existingBytes else 0L
 
             val buf = ByteArray(64 * 1024)
@@ -144,14 +165,22 @@ class LanguageCatalog(
                         if (n <= 0) break
                         out.write(buf, 0, n)
                         written += n
-                        onProgress((written.toFloat() / total.toFloat()).coerceIn(0f, 0.92f))
+                        onProgress(
+                            DownloadProgress(
+                                fraction = (written.toFloat() / total.toFloat()).coerceIn(0f, 0.92f),
+                                downloadedBytes = written,
+                                totalBytes = total,
+                                verifying = false,
+                            )
+                        )
                     }
                     out.fd.sync()
                 }
             }
         }
 
-        // Unpack to temp file
+        onProgress(DownloadProgress(0.95f, finalTotal, finalTotal, verifying = true))
+
         val tmpUnpacked = File(dir, "${pack.fileName}.tmp")
         val destFile = File(dir, pack.fileName)
         try {
@@ -197,7 +226,7 @@ class LanguageCatalog(
                     state = "INSTALLED",
                 )
             )
-            onProgress(1f)
+            onProgress(DownloadProgress(1f, finalTotal, finalTotal, verifying = false))
         } catch (t: Throwable) {
             tmpUnpacked.delete()
             partFile.delete()
@@ -206,7 +235,7 @@ class LanguageCatalog(
     }
 
     suspend fun deletePack(pack: LanguagePackInfo): Boolean = withContext(Dispatchers.IO) {
-        if (pack.isBuiltIn || pack.fileName in BUILT_IN_PROTECTED) return@withContext false
+        if (pack.fileName in SYSTEM_PROTECTED) return@withContext false
         val f = File(modelStore.modelsDir, pack.fileName)
         val ok = !f.exists() || f.delete()
         dao.deleteDownload(pack.fileName)
@@ -215,32 +244,101 @@ class LanguageCatalog(
 
     companion object {
         private val SYSTEM_ENTRIES = setOf("tinylid", "tinypar", "silero-vad")
-        private val BUILT_IN_PROTECTED = setOf("bn.tzf", "en-ru-uk.tzf", "tinylid.bin", "silero_vad.onnx")
+        private val SYSTEM_PROTECTED = setOf("tinylid.bin", "silero_vad.onnx")
+
+        /**
+         * Returns a clean deduplicated primary human-readable title for a language pack,
+         * e.g. "Polski (Polish) · Čeština (Czech) · Slovenčina (Slovak)" or "العربية (Arabic)".
+         */
+        fun displayTitle(codes: List<String>): String {
+            val seenEnglish = linkedSetOf<String>()
+            val parts = mutableListOf<String>()
+            for (code in codes) {
+                val (nat, eng) = nativeName(code)
+                if (eng in seenEnglish) continue
+                seenEnglish.add(eng)
+                parts.add(if (nat == eng) eng else "$nat ($eng)")
+            }
+            return parts.joinToString(" · ")
+        }
+
+        fun displayCodes(codes: List<String>): String = codes.joinToString(" · ")
 
         fun nativeName(code: String): Pair<String, String> = when (code.lowercase()) {
             "bn" -> "বাংলা" to "Bangla"
             "en" -> "English" to "English"
+            "ru" -> "Русский" to "Russian"
+            "uk" -> "Українська" to "Ukrainian"
+            "es" -> "Español" to "Spanish"
+            "it" -> "Italiano" to "Italian"
+            "pt" -> "Português" to "Portuguese"
+            "fr" -> "Français" to "French"
+            "de" -> "Deutsch" to "German"
+            "pl" -> "Polski" to "Polish"
+            "cs" -> "Čeština" to "Czech"
+            "sk" -> "Slovenčina" to "Slovak"
+            "nl" -> "Nederlands" to "Dutch"
+            "sv" -> "Svenska" to "Swedish"
+            "no-bokmål", "no-nynorsk", "no" -> "Norsk" to "Norwegian"
+            "da" -> "Dansk" to "Danish"
+            "is" -> "Íslenska" to "Icelandic"
+            "af" -> "Afrikaans" to "Afrikaans"
+            "ro" -> "Română" to "Romanian"
+            "sq" -> "Shqip" to "Albanian"
+            "hu" -> "Magyar" to "Hungarian"
+            "fi" -> "Suomi" to "Finnish"
+            "et" -> "Eesti" to "Estonian"
+            "el" -> "Ελληνικά" to "Greek"
+            "bg" -> "Български" to "Bulgarian"
+            "sr", "sr-latn" -> "Српски" to "Serbian"
+            "hr" -> "Hrvatski" to "Croatian"
+            "bs" -> "Bosanski" to "Bosnian"
+            "sl" -> "Slovenščina" to "Slovenian"
+            "mk" -> "Македонски" to "Macedonian"
+            "be" -> "Беларуская" to "Belarusian"
+            "lt" -> "Lietuvių" to "Lithuanian"
+            "lv" -> "Latviešu" to "Latvian"
             "hi", "hi-deva" -> "हिन्दी" to "Hindi"
             "mr", "mr-deva" -> "मराठी" to "Marathi"
             "ur" -> "اردو" to "Urdu"
-            "ar" -> "العربية" to "Arabic"
-            "es" -> "Español" to "Spanish"
-            "fr" -> "Français" to "French"
-            "de" -> "Deutsch" to "German"
-            "it" -> "Italiano" to "Italian"
-            "pt" -> "Português" to "Portuguese"
-            "ru" -> "Русский" to "Russian"
-            "uk" -> "Українська" to "Ukrainian"
-            "tr" -> "Türkçe" to "Turkish"
-            "id" -> "Bahasa Indonesia" to "Indonesian"
-            "ms" -> "Bahasa Melayu" to "Malay"
-            "ja" -> "日本語" to "Japanese"
-            "ko" -> "한국어" to "Korean"
-            "zh-hans" -> "中文 (简体)" to "Chinese"
+            "gu" -> "ગુજરાતી" to "Gujarati"
+            "pa" -> "ਪੰਜਾਬੀ" to "Punjabi"
+            "si" -> "සිංහල" to "Sinhala"
+            "or" -> "ଓଡ଼ିଆ" to "Odia"
+            "as" -> "অসমীয়া" to "Assamese"
             "ta" -> "தமிழ்" to "Tamil"
             "te" -> "తెలుగు" to "Telugu"
+            "kn" -> "ಕನ್ನಡ" to "Kannada"
+            "ml" -> "മലയാളം" to "Malayalam"
+            "zh-hans", "zh-hant", "zh" -> "中文" to "Chinese"
+            "ja", "ja-hira", "ja-kana" -> "日本語" to "Japanese"
+            "yue" -> "粵語" to "Cantonese"
+            "ko" -> "한국어" to "Korean"
+            "ar", "ar-eg", "ar-levantine", "ar-gulf", "ar-iq", "ar-ma", "ar-dz", "ar-tn", "ar-ly", "ar-sd", "ar-ye", "ar-mr" -> "العربية" to "Arabic"
             "fa" -> "فارسی" to "Persian"
-            else -> code to code
+            "am" -> "አማርኛ" to "Amharic"
+            "ku-kurmanji", "ku-sorani", "ku" -> "Kurdî" to "Kurdish"
+            "he" -> "עברית" to "Hebrew"
+            "id" -> "Bahasa Indonesia" to "Indonesian"
+            "ms" -> "Bahasa Melayu" to "Malay"
+            "vi" -> "Tiếng Việt" to "Vietnamese"
+            "th" -> "ไทย" to "Thai"
+            "lo" -> "ລາວ" to "Lao"
+            "my" -> "မြန်မာ" to "Burmese"
+            "km" -> "ខ្មែរ" to "Khmer"
+            "tr" -> "Türkçe" to "Turkish"
+            "az" -> "Azərbaycan" to "Azerbaijani"
+            "uz-latn", "uz-latin-russian", "uz-cyrl", "uz" -> "Oʻzbek" to "Uzbek"
+            "kk" -> "Қазақша" to "Kazakh"
+            "ky" -> "Кыргызча" to "Kyrgyz"
+            "tg" -> "Тоҷикӣ" to "Tajik"
+            "tk" -> "Türkmen" to "Turkmen"
+            "mn" -> "Монгол" to "Mongolian"
+            "tt" -> "Татарча" to "Tatar"
+            "ba" -> "Башҡортса" to "Bashkir"
+            "ka" -> "ქართული" to "Georgian"
+            "hy" -> "Հայերեն" to "Armenian"
+            else -> code.uppercase() to code.uppercase()
         }
     }
 }

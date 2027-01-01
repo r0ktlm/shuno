@@ -71,6 +71,7 @@ class BubbleService : Service() {
     private var recorder: MicRecorder? = null
     private var isDictating = false
     private var liveConsumerJob: Job? = null
+    @Volatile private var liveFinalWords: List<WordOut> = emptyList()
     private var timerJob: Job? = null
     private var idleFadeJob: Job? = null
     private var resetStateJob: Job? = null
@@ -115,6 +116,14 @@ class BubbleService : Service() {
         }
 
         _isRunning.value = true
+
+        // Proactively warm up the offline speech engine in background so tapping the bubble responds immediately
+        scope.launch(Dispatchers.IO) {
+            try {
+                app.engineHost.ensureReady()
+            } catch (_: Throwable) {
+            }
+        }
 
         scope.launch {
             val settings = app.settingsStore.current()
@@ -345,6 +354,12 @@ class BubbleService : Service() {
 
         scope.launch {
             try {
+                if (!app.modelStore.isModeReady(activeMode)) {
+                    isDictating = false
+                    showTemporaryMessage("অ্যাপ থেকে ভাষা নামাও")
+                    return@launch
+                }
+                liveFinalWords = emptyList()
                 val mode = resolveMode(app, activeMode)
                 val phrases = withContext(Dispatchers.IO) { app.database.shunoDao().getMyWordStrings() }
                 val liveHandle = app.engineHost.startLive(mode, phrases)
@@ -394,7 +409,7 @@ class BubbleService : Service() {
                 liveConsumerJob = launch(Dispatchers.IO) {
                     try {
                         while (isActive || mic.liveQueue.isNotEmpty()) {
-                            val chunk = mic.liveQueue.poll(150L, TimeUnit.MILLISECONDS)
+                            val chunk = mic.liveQueue.poll(40L, TimeUnit.MILLISECONDS)
                             if (chunk != null) {
                                 val upd = liveHandle.push(chunk)
                                 if (upd.committed.isNotEmpty()) committed.addAll(upd.committed)
@@ -414,7 +429,9 @@ class BubbleService : Service() {
                                 break
                             }
                         }
-                        liveHandle.finish()
+                        val tail = liveHandle.finish()
+                        if (tail.committed.isNotEmpty()) committed.addAll(tail.committed)
+                        liveFinalWords = committed.toList()
                     } catch (t: Throwable) {
                         app.testInfoStore.recordLastError("bubble_live", t)
                     }
@@ -461,25 +478,50 @@ class BubbleService : Service() {
                 liveConsumerJob?.join()
                 liveConsumerJob = null
 
-                val mode = resolveMode(app, activeMode)
-                val phrases = withContext(Dispatchers.IO) { app.database.shunoDao().getMyWordStrings() }
-                val res = app.engineHost.transcribeWav(
-                    wavPath = recorded.wavFile.absolutePath,
-                    audioDurationSecs = recorded.durationSecs,
-                    mode = mode,
-                    phrases = phrases,
-                )
+                // Fast path: in single-language modes (e.g. default Bangla or English), live streaming
+                // has ALREADY decoded and cleaned every chunk — use it immediately (~150-250ms) instead of
+                // re-transcribing the entire WAV file from scratch (which added 1-2s delay!).
+                // Only run a full offline WAV pass for Smart (bn+en) routing or if live fell behind.
+                val streamedWords = liveFinalWords
+                val finalWords: List<WordOut>
+                val finalText: String
+                if (activeMode != "smart" && !recorded.fellBehindLive && streamedWords.isNotEmpty()) {
+                    finalWords = streamedWords
+                    finalText = EngineHost.joinWords(streamedWords)
+                } else {
+                    val mode = resolveMode(app, activeMode)
+                    val phrases = withContext(Dispatchers.IO) { app.database.shunoDao().getMyWordStrings() }
+                    val res = app.engineHost.transcribeWav(
+                        wavPath = recorded.wavFile.absolutePath,
+                        audioDurationSecs = recorded.durationSecs,
+                        mode = mode,
+                        phrases = phrases,
+                    )
+                    finalWords = res.words
+                    finalText = res.text
+                }
                 cleanupWorkAudio()
 
-                if (res.text.isBlank()) {
+                if (finalText.isBlank()) {
                     showTemporaryMessage("কথা শোনা যায়নি")
                     return@launch
+                }
+
+                // Optionally save voice typing history if enabled in Settings -> Floating button
+                val settings = app.settingsStore.current()
+                if (settings.saveTypingHistory) {
+                    launch(Dispatchers.IO) {
+                        val title = finalText.take(40).trim().ifEmpty { "ভয়েস টাইপিং" }
+                        val id = app.repository.createRecording(title, activeMode, "")
+                        app.repository.updateAudioPath(id, null)
+                        app.repository.saveFinalWords(id, finalWords, (recorded.durationSecs * 1000).toLong())
+                    }
                 }
 
                 val result = TextInserter.insert(
                     context = this@BubbleService,
                     service = ShunoAccessibilityService.instance,
-                    text = res.text,
+                    text = finalText,
                     expectedPackage = targetPackageOnStart,
                 )
 

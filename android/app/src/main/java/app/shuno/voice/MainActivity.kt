@@ -1,5 +1,6 @@
 package app.shuno.voice
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -12,8 +13,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,12 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import app.shuno.voice.data.ShunoSettings
 import app.shuno.voice.record.RecordingService
 import app.shuno.voice.record.ShunoTileService
 import app.shuno.voice.ui.home.HomeScreen
@@ -83,7 +88,6 @@ private fun ShunoRoot(
     val settings = settingsState.value
     val scope = rememberCoroutineScope()
 
-    // Wait briefly for initial DataStore emission so we don't flash onboarding on returning users
     if (settings == null) {
         ShunoTheme {
             Box(Modifier.fillMaxSize().background(LocalShunoColors.current.bg))
@@ -95,6 +99,17 @@ private fun ShunoRoot(
         themeMode = settings.themeMode,
         appLanguage = settings.appLanguage,
     ) {
+        val c = LocalShunoColors.current
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                val ctrl = WindowCompat.getInsetsController(window, view)
+                ctrl.isAppearanceLightStatusBars = !c.isDark
+                ctrl.isAppearanceLightNavigationBars = !c.isDark
+            }
+        }
+
         val navController = rememberNavController()
         var pendingImportUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
         val startDestination = remember(settings.onboardingDone) {
@@ -169,185 +184,195 @@ private fun ShunoRoot(
             }
         }
 
-        NavHost(
-            navController = navController,
-            startDestination = startDestination,
+        // Root edge-to-edge background + safe system bar & keyboard insets for ALL screens
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(c.bg)
+                .systemBarsPadding()
+                .imePadding(),
         ) {
-            // --- Onboarding (A1, B1-B3, C1-C3, D1, E1) ---
-            composable("intro") {
-                IntroScreen(
-                    app = app,
-                    onDone = {
-                        navController.navigate("intro_pages") {
-                            popUpTo("intro") { inclusive = true }
-                        }
-                    },
-                )
-            }
+            NavHost(
+                navController = navController,
+                startDestination = startDestination,
+            ) {
+                // --- Onboarding (A1, B1-B3, C1-C3, D1, E1) ---
+                composable("intro") {
+                    IntroScreen(
+                        app = app,
+                        onDone = {
+                            navController.navigate("intro_pages") {
+                                popUpTo("intro") { inclusive = true }
+                            }
+                        },
+                    )
+                }
 
-            composable("intro_pages") {
-                IntroPagesScreen(
-                    onFinished = { navController.navigate("onb_perms") },
-                )
-            }
+                composable("intro_pages") {
+                    IntroPagesScreen(
+                        onFinished = { navController.navigate("onb_perms") },
+                    )
+                }
 
-            composable("onb_perms") {
-                PermissionsScreen(
-                    stepLabel = "1/3",
-                    onBack = { navController.popBackStack() },
-                    onOpenAccessibilityExplainer = { navController.navigate("acc_explain") },
-                    onContinue = { navController.navigate("onb_lang") },
-                )
-            }
+                composable("onb_perms") {
+                    PermissionsScreen(
+                        stepLabel = "1/3",
+                        onBack = { navController.popBackStack() },
+                        onOpenAccessibilityExplainer = { navController.navigate("acc_explain") },
+                        onContinue = { navController.navigate("onb_lang") },
+                    )
+                }
 
-            composable("onb_lang") {
-                OnboardingLanguageScreen(
-                    selectedMode = settings.languageMode,
-                    onSelectMode = { mode -> scope.launch { app.settingsStore.setLanguageMode(mode) } },
-                    onBack = { navController.popBackStack() },
-                    onMoreLanguages = { navController.navigate("languages") },
-                    onContinue = { navController.navigate("onb_try") },
-                )
-            }
+                composable("onb_lang") {
+                    OnboardingLanguageScreen(
+                        app = app,
+                        selectedMode = settings.languageMode,
+                        onSelectMode = { mode -> scope.launch { app.settingsStore.setLanguageMode(mode) } },
+                        onBack = { navController.popBackStack() },
+                        onMoreLanguages = { navController.navigate("languages") },
+                        onContinue = { navController.navigate("onb_try") },
+                    )
+                }
 
-            composable("onb_try") {
-                TryItScreen(
-                    app = app,
-                    selectedMode = settings.languageMode,
-                    onBack = { navController.popBackStack() },
-                    onComplete = {
-                        scope.launch { app.settingsStore.setOnboardingDone(true) }
-                        navController.navigate("home") {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    },
-                )
-            }
+                composable("onb_try") {
+                    TryItScreen(
+                        app = app,
+                        selectedMode = settings.languageMode,
+                        onBack = { navController.popBackStack() },
+                        onComplete = {
+                            scope.launch { app.settingsStore.setOnboardingDone(true) }
+                            navController.navigate("home") {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        },
+                    )
+                }
 
-            // --- Home (H1, H2) ---
-            composable("home") {
-                HomeScreen(
-                    app = app,
-                    onOpenSettings = { navController.navigate("settings") },
-                    onOpenAccessibilityFix = { navController.navigate("acc_explain") },
-                    onStartNewRecord = { navController.navigate("record_new") },
-                    onOpenActiveRecord = { navController.navigate("record_active") },
-                    onPickImportFile = { filePicker.launch(arrayOf("audio/*", "video/*")) },
-                    onOpenTranscript = { id -> navController.navigate("transcript/$id") },
-                )
-            }
+                // --- Home (H1, H2) ---
+                composable("home") {
+                    HomeScreen(
+                        app = app,
+                        onOpenSettings = { navController.navigate("settings") },
+                        onOpenAccessibilityFix = { navController.navigate("acc_explain") },
+                        onStartNewRecord = { navController.navigate("record_new") },
+                        onOpenActiveRecord = { navController.navigate("record_active") },
+                        onPickImportFile = { filePicker.launch(arrayOf("audio/*", "video/*")) },
+                        onOpenTranscript = { id -> navController.navigate("transcript/$id") },
+                    )
+                }
 
-            // --- Recording (R1, R2, R3) ---
-            composable("record_new") {
-                NewRecordingScreen(
-                    defaultLanguageMode = settings.languageMode,
-                    defaultLiveText = settings.liveTextEnabled,
-                    onBack = { navController.popBackStack() },
-                    onStarted = {
-                        navController.navigate("record_active") {
-                            popUpTo("record_new") { inclusive = true }
-                        }
-                    },
-                )
-            }
+                // --- Recording (R1, R2, R3) ---
+                composable("record_new") {
+                    NewRecordingScreen(
+                        defaultLanguageMode = settings.languageMode,
+                        defaultLiveText = settings.liveTextEnabled,
+                        onBack = { navController.popBackStack() },
+                        onStarted = {
+                            navController.navigate("record_active") {
+                                popUpTo("record_new") { inclusive = true }
+                            }
+                        },
+                    )
+                }
 
-            composable("record_active") {
-                ActiveRecordingScreen(
-                    onBack = { navController.popBackStack() },
-                    onStoppedNavigateTranscript = { id ->
-                        navController.navigate("transcript/$id") {
-                            popUpTo("record_active") { inclusive = true }
-                        }
-                    },
-                )
-            }
+                composable("record_active") {
+                    ActiveRecordingScreen(
+                        onBack = { navController.popBackStack() },
+                        onStoppedNavigateTranscript = { id ->
+                            navController.navigate("transcript/$id") {
+                                popUpTo("record_active") { inclusive = true }
+                            }
+                        },
+                    )
+                }
 
-            // --- File Import (I1, I2) ---
-            composable("import_setup") {
-                ImportSetupScreen(
-                    uris = pendingImportUris,
-                    defaultLanguageMode = settings.languageMode,
-                    onBack = { navController.popBackStack() },
-                    onStarted = {
-                        navController.navigate("import_progress") {
-                            popUpTo("import_setup") { inclusive = true }
-                        }
-                    },
-                )
-            }
+                // --- File Import (I1, I2) ---
+                composable("import_setup") {
+                    ImportSetupScreen(
+                        uris = pendingImportUris,
+                        defaultLanguageMode = settings.languageMode,
+                        onBack = { navController.popBackStack() },
+                        onStarted = {
+                            navController.navigate("import_progress") {
+                                popUpTo("import_setup") { inclusive = true }
+                            }
+                        },
+                    )
+                }
 
-            composable("import_progress") {
-                ImportProgressScreen(
-                    onBackToHome = {
-                        navController.navigate("home") {
-                            popUpTo("home") { inclusive = false }
-                        }
-                    },
-                    onDoneOpenTranscript = { id ->
-                        navController.navigate("transcript/$id") {
-                            popUpTo("import_progress") { inclusive = true }
-                        }
-                    },
-                )
-            }
+                composable("import_progress") {
+                    ImportProgressScreen(
+                        onBackToHome = {
+                            navController.navigate("home") {
+                                popUpTo("home") { inclusive = false }
+                            }
+                        },
+                        onDoneOpenTranscript = { id ->
+                            navController.navigate("transcript/$id") {
+                                popUpTo("import_progress") { inclusive = true }
+                            }
+                        },
+                    )
+                }
 
-            // --- Transcript (T1, T2, T3, T4) ---
-            composable(
-                route = "transcript/{id}",
-                arguments = listOf(navArgument("id") { type = NavType.LongType }),
-            ) { backStackEntry ->
-                val id = backStackEntry.arguments?.getLong("id") ?: -1L
-                TranscriptScreen(
-                    transcriptId = id,
-                    onBack = { navController.popBackStack() },
-                )
-            }
+                // --- Transcript (T1, T2, T3, T4) ---
+                composable(
+                    route = "transcript/{id}",
+                    arguments = listOf(navArgument("id") { type = NavType.LongType }),
+                ) { backStackEntry ->
+                    val id = backStackEntry.arguments?.getLong("id") ?: -1L
+                    TranscriptScreen(
+                        transcriptId = id,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
 
-            // --- Settings (S1, S2, L1, W1) ---
-            composable("settings") {
-                SettingsScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenBubbleSettings = { navController.navigate("settings_bubble") },
-                    onOpenLanguages = { navController.navigate("languages") },
-                    onOpenMyWords = { navController.navigate("my_words") },
-                    onOpenPermissions = { navController.navigate("permissions") },
-                )
-            }
+                // --- Settings (S1, S2, L1, W1) ---
+                composable("settings") {
+                    SettingsScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenBubbleSettings = { navController.navigate("settings_bubble") },
+                        onOpenLanguages = { navController.navigate("languages") },
+                        onOpenMyWords = { navController.navigate("my_words") },
+                        onOpenPermissions = { navController.navigate("permissions") },
+                    )
+                }
 
-            composable("settings_bubble") {
-                FloatingButtonSettingsScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenPermissions = { navController.navigate("permissions") },
-                )
-            }
+                composable("settings_bubble") {
+                    FloatingButtonSettingsScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenPermissions = { navController.navigate("permissions") },
+                    )
+                }
 
-            composable("languages") {
-                LanguagesScreen(onBack = { navController.popBackStack() })
-            }
+                composable("languages") {
+                    LanguagesScreen(onBack = { navController.popBackStack() })
+                }
 
-            composable("my_words") {
-                MyWordsScreen(onBack = { navController.popBackStack() })
-            }
+                composable("my_words") {
+                    MyWordsScreen(onBack = { navController.popBackStack() })
+                }
 
-            // --- Permissions & Accessibility Guides (C1, C2, C3) ---
-            composable("permissions") {
-                PermissionsScreen(
-                    stepLabel = null,
-                    onBack = { navController.popBackStack() },
-                    onOpenAccessibilityExplainer = { navController.navigate("acc_explain") },
-                    onContinue = { navController.popBackStack() },
-                )
-            }
+                // --- Permissions & Accessibility Guides (C1, C2, C3) ---
+                composable("permissions") {
+                    PermissionsScreen(
+                        stepLabel = null,
+                        onBack = { navController.popBackStack() },
+                        onOpenAccessibilityExplainer = { navController.navigate("acc_explain") },
+                        onContinue = { navController.popBackStack() },
+                    )
+                }
 
-            composable("acc_explain") {
-                AccessibilityExplainerScreen(
-                    onClose = { navController.popBackStack() },
-                    onOpenRestrictedHelp = { navController.navigate("restricted_help") },
-                )
-            }
+                composable("acc_explain") {
+                    AccessibilityExplainerScreen(
+                        onClose = { navController.popBackStack() },
+                        onOpenRestrictedHelp = { navController.navigate("restricted_help") },
+                    )
+                }
 
-            composable("restricted_help") {
-                RestrictedSettingsScreen(onClose = { navController.popBackStack() })
+                composable("restricted_help") {
+                    RestrictedSettingsScreen(onClose = { navController.popBackStack() })
+                }
             }
         }
     }

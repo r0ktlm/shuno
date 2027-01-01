@@ -189,9 +189,7 @@ fun TranscriptScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.bg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(c.bg),
     ) {
         // Top AppBar
         ShunoAppBar(

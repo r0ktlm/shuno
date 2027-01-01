@@ -140,6 +140,25 @@ class EngineHost(
         engine?.unloadModels()
     }
 
+    /**
+     * Re-initializes the Rust Engine with updated ModelPaths (called after downloading/removing bn or en packs).
+     */
+    suspend fun refreshEngine() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            cancelIdleUnload()
+            engine?.unloadModels()
+            engine?.close()
+            engine = null
+            if (!modelStore.areBuiltInModelsReady()) {
+                testInfo.modelUnpackMs = modelStore.unpackBuiltInModels()
+            }
+            val t0 = System.nanoTime()
+            engine = Engine(modelStore.builtInModelPaths(), testInfo.keepTwoModels())
+            testInfo.modelLoadMs = (System.nanoTime() - t0) / 1_000_000L
+            scheduleIdleUnload()
+        }
+    }
+
     suspend fun applyCleaningOptions(
         numberStyle: String,
         replacements: List<Pair<String, String>>,
