@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shuno desktop: design file</title>
+<!--
+FOR THE CODING AGENT
+- Visual source of truth for Shuno on Windows, Linux and macOS. DESKTOP_PLAN.md decides behaviour.
+- 1 CSS px = 1 logical px. Every picture is 1120 x 720.
+- Words are written as t('Bangla','English'). Use both.
+- Colours and icons are the same as the phone app (design/DESIGN.html).
+- Pictures: design/desktop/screens. One screen alone: DESIGN.html?only=H1&theme=dark&lang=bn
+- Names and sentences are examples. Never ship them.
+-->
+<style>
+@font-face{font-family:"Anek Bangla";src:url(../fonts/AnekBangla.ttf);font-weight:100 800}
+@font-face{font-family:"Noto Sans Bengali";src:url(../fonts/NotoSansBengali.ttf);font-weight:100 900}
+:root{--bg:#F5F8F6;--surface:#FFFFFF;--ink:#10231D;--soft:#52665E;--line:#DCE5E0;--green:#0B6B52;--on-green:#FFFFFF;--tint:#E1EFE9;--red:#D92D3A;--on-red:#FFFFFF;--gold:#F0B429;--on-gold:#10231D}
+[data-theme=dark]{--bg:#0B1512;--surface:#13211C;--ink:#E6F0EB;--soft:#9BB0A7;--line:#24352E;--green:#4CC9A0;--on-green:#06231A;--tint:#16332A;--red:#FF6B70;--on-red:#2B0508;--gold:#F6C65B;--on-gold:#10231D}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 "Noto Sans Bengali",system-ui,sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;padding:0}
+svg{display:block;flex:none}
+.wv{overflow:visible}
+.wrap{width:1120px;max-width:100%;margin:auto}
+.top{padding:52px 0 28px}.top h1{font:700 42px/1.15 "Anek Bangla"}.top p,section>p{max-width:66ch;color:var(--soft);margin-top:8px}
+.bar{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;gap:18px;padding:10px 0;align-items:center}
+.bar a{color:var(--soft);text-decoration:none;font-size:14px}.bar a:hover{color:var(--ink)}
+.bar button{border:1px solid var(--line);border-radius:18px;padding:4px 14px;font-size:14px;background:var(--surface);cursor:pointer}
+:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+section{padding:48px 0 0}section>h2{font:700 27px/1.25 "Anek Bangla"}
+figure{margin:28px 0 20px}figcaption{padding-top:14px;color:var(--soft);font-size:14px;max-width:88ch}
+figcaption b{color:var(--ink);font-size:15px}figcaption ul{padding-left:18px;margin-top:4px}
+
+/* window */
+.win{width:1120px;height:720px;position:relative;overflow:hidden;background:var(--bg);color:var(--ink);border-radius:10px;box-shadow:0 0 0 1px var(--line),0 16px 44px rgba(16,35,29,.13);display:flex;flex-direction:column}
+.only .win{border-radius:0;box-shadow:none}
+.row{display:flex;align-items:center;gap:12px}.g{flex:1}.grow{flex:1;min-width:0}
+.soft{color:var(--soft)}.b{font-weight:600}.s14{font-size:14px}.s13{font-size:13px}.gr{color:var(--green)}.rd{color:var(--red)}
+.num{font-variant-numeric:tabular-nums}.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib{width:36px;height:36px;border-radius:8px;display:grid;place-items:center;flex:none}
+.btn{height:40px;padding:0 20px;border-radius:20px;background:var(--green);color:var(--on-green);font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.btn.o{background:none;color:var(--green);box-shadow:inset 0 0 0 1.5px var(--green)}.btn.t{background:none;color:var(--green);padding:0 10px}.btn.r{background:var(--red);color:var(--on-red)}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--line);box-shadow:inset 0 0 0 1.5px var(--soft);position:relative;flex:none}
+.sw:after{content:"";position:absolute;left:4px;top:4px;width:18px;height:18px;border-radius:50%;background:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.sw.on{background:var(--green);box-shadow:none}.sw.on:after{left:22px;background:var(--on-green)}
+.seg{display:inline-flex;background:var(--tint);border-radius:19px;padding:3px}.seg span{min-width:84px;height:32px;padding:0 14px;border-radius:16px;display:grid;place-items:center;font-size:14px;color:var(--soft);white-space:nowrap}.seg .on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.16)}
+.key{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 8px;font-size:13px;font-weight:600;background:var(--surface);color:var(--ink);white-space:nowrap}
+.fld{height:40px;border-radius:10px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--soft)}
+h3{font:700 30px/1.25 "Anek Bangla"}h4{font:600 20px/1.3 "Anek Bangla"}
+.pop{position:absolute;background:var(--surface);border-radius:14px;box-shadow:0 0 0 1px var(--line),0 12px 36px rgba(0,0,0,.22);z-index:5}
+.mi{display:flex;align-items:center;gap:10px;height:38px;padding:0 14px}
+.sep{border-top:1px solid var(--line)}
+
+/* THE HANGING LINE. Words hang from one line. In Anek Bangla 600 the letters' own top line sits
+   .635em to .539em above the baseline, so with line-height 1.6 our line is at .482em, .096em thick,
+   and the two become one. Small text snaps to whole pixels, so at 23px the line is at 10px: always check
+   the result at 4x zoom. Titles with Latin letters get .lat: they hang a little below the line. */
+.hl{position:relative;display:flex}
+.hl:before{content:"";position:absolute;left:0;right:0;top:var(--y);height:var(--t);background:var(--lc,var(--ink))}
+.h{position:relative;font:600 var(--fs)/1.6 "Anek Bangla";white-space:nowrap}
+.h.on{color:var(--green)}
+.h.on:before{content:"";position:absolute;left:0;right:0;top:var(--y);height:var(--t);background:var(--green)}
+.h.lat{top:.34em}.h.on.lat:before{top:calc(var(--y) - .34em)}
+
+.nav{--fs:21px;--y:calc(21px*.482);--t:2px;height:62px;padding:12px 0 0;flex:none;gap:0;align-items:flex-start}
+.nav:before{top:calc(12px + var(--y))}
+.nav .h{margin-right:34px}.nav.rec .h{transform:translateY(16px)}
+.day{--fs:23px;--y:10px;--t:2.2px;margin-bottom:22px}
+.day .it{width:250px;padding-right:26px;flex:none;min-width:0;position:relative}
+.day .it .h{overflow:hidden;text-overflow:ellipsis}
+.lbl{width:70px;flex:none;padding-top:36px;font-size:13px;color:var(--soft)}
+.two2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cur{background:var(--gold);color:var(--on-gold);border-radius:4px;padding:1px 3px;margin:0 -3px}
+.tx{font-size:18px;line-height:1.75}
+
+/* other app */
+.scene{width:1120px;height:720px;position:relative;overflow:hidden;background:#C9D3D0;color:#1b2226;border-radius:10px}
+.only .scene{border-radius:0}
+.app{position:absolute;left:90px;top:48px;width:900px;height:560px;background:#fff;border-radius:10px;box-shadow:0 14px 44px rgba(0,0,0,.2);overflow:hidden;font:17px/2 "Noto Sans Bengali"}
+.app .tb{height:44px;background:#EEF1F0;display:flex;align-items:center;padding:0 16px;font-size:13px;color:#5b666b}
+.app .pg{padding:36px 90px}
+.car{display:inline-block;width:2px;height:24px;background:#1b2226;vertical-align:-5px}
+.task{position:absolute;inset:auto 0 0;height:46px;background:#E8EDEB;border-top:1px solid #B9C5C1;display:flex;justify-content:flex-end;align-items:center;padding:0 18px;gap:16px;font-size:13px;color:#1b2226}
+.ab{position:absolute;z-index:4}
+/* slate: same colours in both themes, because it sits on other apps */
+.slate{background:#10231D;color:#fff;border-radius:14px;height:76px;display:flex;align-items:center;box-shadow:0 0 0 1px rgba(255,255,255,.14),0 8px 22px rgba(0,0,0,.28);position:relative}
+.slate .wv{position:absolute;left:0;top:2px;color:#4CC9A0}
+.slate .wd{font:600 21px/1.6 "Anek Bangla";position:absolute;top:11px;left:16px;white-space:nowrap}
+.tok{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;margin-top:22px}
+</style>
+</head>
+<body><div id="app"></div>
+<script>
+const Q=new URLSearchParams(location.search);
+let lang=Q.get('lang')||'bn',theme=Q.get('theme')||'light';
+const only=Q.get('only'),still=Q.has('still')||matchMedia('(prefers-reduced-motion: reduce)').matches;
+const t=(b,e)=>lang==='bn'?b:e,n=s=>lang==='bn'?String(s).replace(/\d/g,d=>'০১২৩৪৫৬৭৮৯'[d]):String(s);
+
+/* ---------- logo ---------- */
+const SHO='M693 0L571 0L571-473L580-473L580-635L693-635L693 0M264-315L261-315Q247-266 207-243Q168-219 101-219Q84-219 69-221Q54-222 40-223L33-337Q49-335 64-334Q79-332 98-332Q190-332 190-421L190-445Q190-493 163-516Q137-539 84-539L-27-539L-34-635L82-635Q155-635 199-612Q243-589 260-541L263-541Q293-645 420-645Q482-645 521-618Q560-591 575-537L624-537L573-421Q546-540 441-540Q389-540 364-516Q339-493 339-443L339-421Q339-332 434-332Q449-332 463-334Q477-335 490-337L483-223Q472-222 458-221Q445-219 429-219Q364-219 323-243Q282-267 264-315M642-391L642-589L693-589L693-391L642-391M792-539L642-539L642-635L785-635';
+const WAVE='M-480-587C-420-587-425-800-345-800C-250-800-265-410-170-410C-95-410-100-587-20-587M780-587L900-587';
+const mark=(w,c='currentColor')=>`<svg width="${w}" height="${w*.6}" viewBox="-560 -880 1540 920" style="color:${c}"><path d="${WAVE}" fill="none" stroke="currentColor" stroke-width="96" stroke-linecap="round" stroke-linejoin="round"/><path d="${SHO}" fill="currentColor"/></svg>`;
+
+/* ---------- icons: 24 x 24 ---------- */
+const ICONS={
+mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>',
+search:'<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+file:'<path d="M12 15V4M8 8l4-4 4 4M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>',
+download:'<path d="M12 4v11M8 11l4 4 4-4M5 19.5h14"/>',
+back:'<path d="M19.5 12h-15M11 5.5 4.5 12l6.5 6.5"/>',
+next:'<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>',
+down:'<path d="M12 5v14M6 13l6 6 6-6"/>',
+more:'<path d="M12 5.5h.01M12 12h.01M12 18.5h.01" stroke-width="2.6"/>',
+share:'<circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.6-4.1M8.2 13.2l7.6 4.1"/>',
+play:'<path d="M8 5.2v13.6L19 12z" fill="currentColor"/>',
+pause:'<path d="M8.5 5.5v13M15.5 5.5v13" stroke-width="3.2"/>',
+stop:'<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>',
+bookmark:'<path d="M7 4h10v16l-5-4-5 4z"/>',
+check:'<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+close:'<path d="m6 6 12 12M18 6 6 18"/>',
+plus:'<path d="M12 5v14M5 12h14"/>',
+back5:'<path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M7 3v4h4"/><text x="12" y="15.6" font-size="8.5" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700">5</text>',
+forward5:'<path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M17 3v4h-4"/><text x="12" y="15.6" font-size="8.5" text-anchor="middle" fill="currentColor" stroke="none" font-weight="700">5</text>',
+bell:'<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4"/>',
+button:'<rect x="5" y="3" width="14" height="18" rx="2.5"/><circle cx="14.5" cy="12" r="2" fill="currentColor"/>',
+language:'<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/>',
+trash:'<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
+edit:'<path d="m5 19 .8-3.8L16 5l3 3L8.8 18.2zM13.5 7.5l3 3"/>',
+copy:'<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 5.5v-1h-11v11h1"/>',
+text:'<path d="M5 6h14M5 11h14M5 16h8"/>',
+captions:'<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M7 14.5h6M15.5 14.5H17M7 11h2M11.5 11H17"/>',
+audio:'<path d="M4 12h1M8 8v8M12 5v14M16 8v8M19.5 12h.5"/>',
+person:'<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.5-4 3-6 7-6s6.5 2 7 6"/>',
+undo:'<path d="M8.5 5 4.5 9l4 4M5 9h9a5 5 0 0 1 0 10h-3"/>',
+plane:'<path d="M12 3c-1 0-1.5 1.2-1.5 2.5V9.5L3.5 14v2l7-2v4L8.5 19.5V21l3.5-1 3.5 1v-1.5L13.5 18v-4l7 2v-2l-7-4.5v-4C13.5 4.2 13 3 12 3z"/>',
+words:'<path d="M4 18 8.5 6h1L14 18M5.5 14h7M17 9v9M17 13a2.5 2.5 0 1 0 0 2"/>',
+info:'<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>',
+storage:'<path d="M5 6.5c0-3.3 14-3.3 14 0v11c0 3.3-14 3.3-14 0zM5 6.5c0 3.3 14 3.3 14 0M5 12c0 3.3 14 3.3 14 0"/>',
+hide:'<path d="M4 4l16 16M9.5 6A9.5 9.5 0 0 1 21 12a13 13 0 0 1-2.5 3.2M6.5 8A13 13 0 0 0 3 12c3 5.5 8.5 7 12.5 5"/>'};
+const ic=(k,s=24,c='currentColor')=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
+
+/* ---------- lines ----------
+ live: moves. flat: straight. settle: straight up to p, then moving (written words | words still coming).
+ duo: two voices on one line. The user pushes it up, the other side pulls it down. */
+const wave=(w,h,o={})=>`<svg class="wv" width="${w}" height="${h}" data-w="${w}" data-h="${h}" data-m="${o.m||'live'}" data-a="${o.a||h*.4}" data-p="${o.p||0}" style="color:${o.c||'var(--red)'}"><path fill="none" stroke="currentColor" stroke-width="${o.sw||2.5}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const hill=(x,c,w)=>Math.exp(-Math.pow((x-c)/w,2));
+const ME=[[.06,.05],[.34,.07],[.62,.04],[.9,.06]],TH=[[.19,.06],[.48,.055],[.75,.07]];
+function wavePath(w,h,a,m,p,T){let d='';const N=Math.max(40,w/2.5|0);
+ for(let i=0;i<=N;i++){const x=i/N*w,u=i/N;let y=h/2;
+  if(m==='duo'){const k=Math.abs(.62*Math.sin(x*.16-T*3)+.38*Math.sin(x*.31+T*2));
+   let up=0,dn=0;for(const[c,s]of ME)up+=hill(u,c,s*.7);for(const[c,s]of TH)dn+=hill(u,c,s*.7);y+=a*(dn-up)*(.25+.75*k)}
+  else{let e=0;if(m==='live')e=Math.pow(Math.sin(Math.PI*u),1.4);
+   if(m==='settle'&&u>p){const v=(u-p)/(1-p);e=Math.min(1,v*5)*Math.min(1,(1-v)*6+.05)}
+   y+=e*a*(.6*Math.sin(x*.085-T*4)+.4*Math.sin(x*.143+T*2.7+1))}
+  d+=(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)}return d}
+function draw(T){document.querySelectorAll('.wv').forEach(s=>{const D=s.dataset;s.firstChild.setAttribute('d',wavePath(+D.w,+D.h,+D.a,D.m,+D.p,T))})}
+
+/* ---------- pieces ---------- */
+const h=(txt,c='')=>`<div class="h ${/[A-Za-z]/.test(txt)?'lat':''} ${c}">${txt}</div>`;
+const ib=(k,c)=>`<button class="ib" aria-label="${k}">${ic(k,20,c)}</button>`;
+const sw=o=>`<span class="sw ${o?'on':''}"></span>`;
+const seg=(a,i)=>`<div class="seg">${a.map((x,j)=>`<span class="${i===j?'on':''}">${x}</span>`).join('')}</div>`;
+const langs=()=>[t('স্মার্ট','Smart'),'বাংলা','English'];
+const key=k=>`<span class="key">${k}</span>`;
+const WINB=`<svg width="138" height="30" viewBox="0 0 138 30" fill="none" stroke="currentColor"><path d="M18 15h10M64 10.5h9v9h-9zM110 10l10 10M120 10l-10 10"/></svg>`;
+const MACB=`<svg width="58" height="14"><circle cx="7" cy="7" r="6" fill="#FF5F57"/><circle cx="27" cy="7" r="6" fill="#FEBC2E"/><circle cx="47" cy="7" r="6" fill="#28C840"/></svg>`;
+const GNB=`<span style="width:24px;height:24px;border-radius:50%;background:var(--tint);display:grid;place-items:center">${'<svg width="10" height="10" stroke="currentColor" stroke-width="1.5"><path d="M1 1l8 8M9 1L1 9"/></svg>'}</span>`;
+/* top of every page: space to drag the window, then the line with the menu words hanging from it */
+const nav=(on,os='win',rec)=>{const it=[['k',t('খাতা','Notes')],['l',t('ভাষা','Languages')],['w',t('আমার শব্দ','My words')],['s',t('সেটিংস','Settings')]];
+ return `<div class="row" style="height:34px;flex:none;padding:0 ${os==='win'?0:14}px 0 ${os==='mac'?14:0}px">${os==='mac'?MACB:''}<div class="g"></div>${os==='win'?WINB:os==='gnome'?GNB:''}</div>
+ <div class="hl nav ${rec?'rec':''}" style="${rec?'--lc:transparent':''}">${rec?`<div style="position:absolute;left:0;top:${12+21*.482+1-24}px">${wave(1120,48,{m:'duo',a:11,sw:2.5})}</div>`:''}<div style="width:40px"></div>${it.map(x=>h(x[1],x[0]===on&&!rec?'on':'')).join('')}<div class="g"></div>
+ <div class="row" style="padding:22px 28px 0 0;gap:6px;font-size:14px;color:var(--soft)">${rec||`${ic('search',18)}<span>${t('খোঁজো','Search')}</span>${key(os==='mac'?'⌘ F':'Ctrl F')}`}</div></div>`};
+const it=(a,b,c,x='')=>`<div class="it">${h(a,x)}<div class="soft s14 two2" style="margin-top:5px">${b}</div><div class="soft s13 num" style="margin-top:4px">${c}</div></div>`;
+const day=(l,items)=>`<div class="hl day"><div class="lbl" style="margin-left:40px">${l}</div>${items}</div>`;
+const act=(a,b)=>`<div class="it" style="width:170px">${h(a,'on')}<div class="soft s14" style="margin-top:5px">${b}</div></div>`;
+const today=(rest='')=>day(t('আজ','Today'),act(t('রেকর্ড করো','Record'),key('Ctrl R'))+act(t('ফাইল আনো','Bring a file'),t('বা এখানে টেনে ছাড়ো','or drop it here'))+rest);
+const win=b=>`<div class="win">${b}</div>`;
+const meet=()=>it(t('নকশার মিটিং','নকশার মিটিং'),'সবাইকে ধন্যবাদ আসার জন্য। আজ আমরা নতুন অ্যাপের কাজ ভাগ করব।',t('৪৮ মিনিট · ২ জন','48 min · 2 people'));
+const homeBody=()=>`<div style="padding-top:24px;flex:1;overflow:hidden">${today(meet()+`<div class="it">${h('ক্লাসের রেকর্ড')}<div style="margin:9px 0 4px">${wave(214,16,{m:'settle',p:.43,a:5,c:'var(--green)'})}</div><div class="soft s13 num">${t('লেখা হচ্ছে, ৪৩%','Writing, 43%')}</div></div>`)}
+ ${day(t('গতকাল','Yesterday'),it('বাজারের লিস্ট','চাল পাঁচ কেজি, ডাল দুই কেজি, পেঁয়াজ আর একটু আদা।',t('২ মিনিট','2 min'))+it('Delivery call','Hi, the delivery will arrive on Monday before noon.',t('৫ মিনিট · ফাইল','5 min · File'))+it('গল্পের শুরু','নদীর ধারে একটা পুরোনো বাড়ি ছিল, সেখানে কেউ থাকত না।',t('১১ মিনিট','11 min')))}
+ ${day(t('৩০ ডিসে','30 Dec'),it('পদার্থবিজ্ঞান','আজকে আমরা আলোর প্রতিফলন নিয়ে কথা বলব।',t('১ ঘণ্টা ১২ মিনিট','1 h 12 min'))+it('দাদুর কথা','তখন আমাদের গ্রামে বিদ্যুৎ ছিল না, সন্ধ্যা হলেই হারিকেন।',t('২৬ মিনিট','26 min')))}
+ ${day(t('২৮ ডিসে','28 Dec'),it('সাপ্তাহিক মিটিং','The budget is ready. বাকিটা নীলা দেখবে।',t('৩৫ মিনিট · ৩ জন','35 min · 3 people'))+it('কাজের তালিকা','প্রথমে ব্যাংকে যেতে হবে, তারপর পোস্ট অফিস।',t('১ মিনিট','1 min'))+it('ইন্টারভিউ','আপনার ছোটবেলার কথা একটু বলবেন?',t('৫২ মিনিট · ২ জন','52 min · 2 people')))}</div>`;
+const scene=(text,over,dock=1)=>`<div class="scene"><div class="app"><div class="tb">${t('লেখার অ্যাপ (উদাহরণ)','Text editor (example)')}</div><div class="pg">${text}</div></div>${over}${dock?`<div class="task num"><span style="color:#0B6B52">${mark(28)}</span><span>${n('9:41')}</span></div>`:''}</div>`;
+const doc='<p>প্রিয় রাফি,</p><p>গতকালের মিটিংয়ের পর আমরা ঠিক করেছি যে ';
+const slate=(w,p,words,right)=>`<div class="slate" style="width:${w}px">${wave(w,40,{m:'settle',p,a:13,c:'#4CC9A0',sw:2.2})}<div class="wd">${words}</div><div class="g"></div><div class="row num s13" style="gap:10px;padding:34px 14px 0 0;color:#B9CCC4">${right}</div></div>`;
+const rest=()=>`<div style="width:38px;height:5px;border-radius:3px 0 0 3px;background:#0B6B52;box-shadow:0 0 0 1px rgba(255,255,255,.8),0 2px 6px rgba(0,0,0,.3)"></div>`;
+const peaks=(w,ht,p)=>{let a='',b='';for(let i=0;i<w/4;i++){const x=i*4+1,u=x/w,k=.25+.75*Math.abs(Math.sin(i*1.7)*Math.cos(i*.61));let up=0,dn=0;for(const[c,s]of ME)up+=hill(u,c,s*.8);for(const[c,s]of TH)dn+=hill(u,c,s*.8);const s=`M${x} ${(ht/2-up*k*ht*.44).toFixed(1)}V${(ht/2+dn*k*ht*.44).toFixed(1)}`;u<p?a+=s:b+=s}
+ return `<svg width="${w}" height="${ht}" viewBox="0 0 ${w} ${ht}"><path d="${b}" stroke="var(--soft)" opacity=".5" stroke-width="2"/><path d="M0 ${ht/2}H${w}" stroke="var(--soft)" opacity=".6" stroke-width="2"/><path d="${a}M0 ${ht/2}H${w*p}" stroke="var(--green)" stroke-width="2.4"/><path d="M${w*.24} 6h9v13l-4.5-3.5-4.5 3.5zM${w*.7} 6h9v13l-4.5-3.5-4.5 3.5z" fill="var(--gold)"/><path d="M${w*p} 4V${ht-4}" stroke="var(--green)" stroke-width="2"/><circle cx="${w*p}" cy="${ht/2}" r="6" fill="var(--green)"/></svg>`};
+const side=up=>`<svg width="20" height="14" viewBox="0 0 20 14" fill="none" stroke="var(--green)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${up?'M1 11h5l4-8 4 8h5':'M1 3h5l4 8 4-8h5'}"/></svg>`;
+const par=(up,who,tm,txt,note='')=>`<div style="display:grid;grid-template-columns:150px 660px 1fr;gap:28px;padding:0 0 22px 40px"><div style="text-align:right;padding-top:5px"><div class="row b s14" style="justify-content:flex-end;gap:8px">${side(up)}${who}</div><div class="soft s13 num">${n(tm)}</div></div><div class="tx">${txt}</div><div class="s13 soft" style="padding-top:6px">${note}</div></div>`;
+const trans=(extra='')=>`<div class="row" style="height:34px;flex:none"><div class="g"></div>${WINB}</div>
+ <div class="row" style="padding:0 28px 0 32px;height:44px;flex:none">${ib('back')}<h4>${t('নকশার মিটিং','নকশার মিটিং')}</h4><span class="soft s13 num">${t('১ জানু · ৪৮ মিনিট','1 Jan · 48 min')}</span><div class="g"></div><span class="row s14 soft" style="gap:6px;padding-right:10px">${ic('search',18)}${t('খোঁজো','Find')}</span><button class="btn o">${ic('share',18)}${t('বাইরে নাও','Export')}</button>${ib('more')}</div>
+ <div style="margin-top:12px;flex:none">${peaks(1120,76,.38)}</div>
+ <div class="row" style="padding:4px 28px 0 32px;height:52px;flex:none;gap:6px"><button class="ib" style="width:40px;height:40px;border-radius:50%;background:var(--green);color:var(--on-green)">${ic('pause',20)}</button>${ib('back5')}${ib('forward5')}<span class="num s14" style="padding:0 8px">${n('18:14')} <span class="soft">/ ${n('48:02')}</span></span><span class="num s14 b" style="padding:0 8px">${n('1×')}</span><div class="g"></div><span class="row s13 soft" style="gap:8px">${side(1)}${t('তুমি','You')}<span style="width:8px"></span>${side(0)}${t('ওপাশ','Other side')}</span></div>
+ <div style="padding-top:22px;flex:1;overflow:hidden">${par(1,t('তুমি','You'),'17:40','সবাইকে ধন্যবাদ আসার জন্য। আজ আমরা নতুন অ্যাপের কাজ ভাগ করব। Let\'s start with the design.')}${par(0,t('নীলা','Nila'),'18:02','ডিজাইন প্রায় শেষ। শুধু <span class="cur">সেটিংস</span> পাতাটা বাকি। I will finish it by Thursday, তারপর সবাই মিলে একবার দেখে নেব।',`<span class="row" style="gap:6px">${ic('bookmark',16,'var(--gold)')}${t('মনে রাখো','Bookmark')}</span>`)}${par(1,t('তুমি','You'),'18:31','তাহলে শুক্রবার আমরা পরীক্ষা শুরু করতে পারি। কারও কোনো প্রশ্ন আছে?')}${par(0,`<span class="gr">${t('নাম দাও','Add name')}</span>`,'18:40','না, ঠিক আছে। আমি বাকি তালিকাটা আজই পাঠিয়ে দেব।')}</div>${extra}`;
+const setrow=(a,b,r)=>`<div class="row" style="min-height:60px;padding:8px 0;border-bottom:1px solid var(--line)"><div class="grow"><div>${a}</div>${b?`<div class="soft s14">${b}</div>`:''}</div>${r}</div>`;
+const mid=b=>`<div style="width:680px;margin:0 auto;padding-top:26px;flex:1;overflow:hidden">${b}</div>`;
+
+const S={
+K1:['Resting: the thread',()=>scene(doc+'<span class="car"></span></p>',`<div class="ab" style="right:0;top:270px">${rest()}</div>`),['A 38 x 5 piece of line that sticks out of the screen edge. Right edge at 40% height by default; drag it along any edge. Hit area 48 x 28.','Full screen video, games and presentations hide it.']],
+K2:['Pointer on the thread',()=>scene(doc+'<span class="car"></span></p>',`<div class="ab" style="right:0;top:267px;width:196px;color:#fff"><div style="height:4px;background:#0B6B52;border-radius:2px 0 0 0;box-shadow:0 0 0 1px rgba(255,255,255,.7)"></div><div style="background:#10231D;border-radius:0 0 0 14px;padding:10px 14px;display:flex;align-items:center;gap:12px;box-shadow:0 8px 22px rgba(0,0,0,.28)">${mark(44)}<div><div class="b s14">${t('বলে লেখো','Speak to type')}</div><div class="s13" style="color:#B9CCC4">Ctrl Alt Space</div></div></div></div>`),['The line slides out in 180 ms and the mark hangs from it. Click starts. Right click opens K7.','It must not take focus away from the other app.']],
+K3:['Listening: the line comes to the cursor',()=>scene(doc+'<span class="car"></span></p>',`<div class="ab" style="left:500px;top:208px">${slate(470,.52,t('শুক্রবার থেকে পরীক্ষা শুরু হবে','শুক্রবার থেকে পরীক্ষা শুরু হবে'),`<span>${n('0:04')}</span>${ic('close',18,'#B9CCC4')}<span style="width:28px;height:28px;border-radius:50%;background:#4CC9A0;color:#06231A;display:grid;place-items:center">${ic('check',16)}</span>`)}</div>`),['The slate starts 8 px under the text cursor. Its line is 22 px below its top edge, so the vowel signs above the line stay readable on any background. Draft words hang from the line. Above written words it is straight; further right it still waves with the voice.','One row. Old words slide out on the left. Width 320 to 560, flips to above the cursor near the bottom of the screen.','The line itself is part of the letters: same height and thickness as their top line.']],
+K4:['Cursor position unknown',()=>scene(doc+'<span class="car"></span></p>',`<div class="ab" style="left:325px;top:580px">${slate(470,.52,'শুক্রবার থেকে পরীক্ষা শুরু হবে',`<span>${n('0:04')}</span>${ic('close',18,'#B9CCC4')}<span style="width:28px;height:28px;border-radius:50%;background:#4CC9A0;color:#06231A;display:grid;place-items:center">${ic('check',16)}</span>`)}</div>`),['Some apps, and Wayland, do not tell where the cursor is. Then the line waits near the bottom of the active screen, always in the same place. Never guess from the mouse.']],
+K5:['Writing',()=>scene(doc+'<span class="car"></span></p>',`<div class="ab" style="left:500px;top:208px"><div class="slate" style="width:470px">${wave(470,40,{m:'settle',p:.86,a:7,c:'#4CC9A0',sw:2.2})}<div class="wd" style="opacity:.65">শুক্রবার থেকে পরীক্ষা শুরু হবে</div><div class="g"></div><span class="s13" style="padding:34px 16px 0 0;color:#B9CCC4">${t('লিখছি','Writing')}</span></div></div>`),['The line becomes straight from left to right while the final text is made.']],
+K6:['Done',()=>scene(doc+'শুক্রবার থেকে পরীক্ষা শুরু হবে। Please bring the list.<span class="car"></span></p>',`<div class="ab" style="left:560px;top:264px;color:#fff"><div style="height:3px;background:#4CC9A0"></div><div style="background:#10231D;border-radius:0 0 12px 12px;height:36px;padding:0 14px;display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px">${ic('undo',16)}${t('ফেরত নাও','Undo')}</div></div>`),['The words land in the text, the slate folds up into the line (160 ms), and Undo stays 4 s.','Any key press or click in the other app removes Undo.']],
+K7:['Menu, problem, copied',()=>scene(doc+'<span class="car"></span></p>',`<div class="ab" style="right:0;top:270px">${rest()}</div><div class="pop" style="right:46px;top:262px;width:230px;padding:6px 0;color:var(--ink)">${langs().map((x,i)=>`<div class="mi ${i?'':'b'}">${i?'<span style="width:18px"></span>':ic('check',18,'var(--green)')}${x}</div>`).join('')}<div class="sep"></div><div class="mi">${t('মাইক্রোফোন','Microphone')}<span class="g"></span>${ic('next',16)}</div><div class="mi">${t('শুনো খোলো','Open Shuno')}</div><div class="mi">${t('এক ঘণ্টা লুকাও','Hide for an hour')}</div></div>
+ <div class="ab" style="left:200px;top:300px;color:#fff">${[t('কথা শোনা যায়নি','I could not hear you'),t('কপি হয়েছে, পেস্ট করো','Copied. Paste it')].map(x=>`<div style="margin-bottom:22px;width:max-content"><div style="height:3px;background:#4CC9A0"></div><div style="background:#10231D;border-radius:0 0 12px 12px;padding:8px 16px;font-size:14px;font-weight:600">${x}</div></div>`).join('')}</div>`),['Messages hang from the line too, for 3 s, at the same place as the slate.']],
+H1:['Notes: every day is one written line',()=>win(nav('k')+homeBody()),['A day reads like one line of handwriting: titles hang from it and their top line becomes the day line. Titles with English letters hang 8 px lower.','Today is always first, and its first two words are the actions.','Columns are 250 wide, newest first. More items continue on a second line of the same day.','A title being written shows the settling line under it. Hover turns the title and its part of the line green. Arrow keys move, Enter opens.']],
+H2:['Nothing yet',()=>win(nav('k')+`<div style="padding-top:24px">${today()}</div><p class="soft" style="margin:96px 0 0 110px;font-size:19px;max-width:440px;line-height:1.7">${t('এই দাগ থেকেই তোমার লেখা ঝুলবে। একটা রেকর্ড করো, বা যেকোনো অ্যাপে','Your words will hang from this line. Record something, or press')} ${key('Ctrl Alt Space')} ${t('চেপে কথা বলো।','in any app and speak.')}</p>`),['The long empty line is the picture. No illustration.']],
+H3:['A file is held over the window',()=>win(`<div style="height:34px"></div><div style="position:absolute;inset:0"><svg width="1120" height="720" fill="none"><path d="M0 58H250C400 58 440 250 560 250S720 58 870 58H1120" stroke="var(--green)" stroke-width="3"/></svg></div><div style="position:absolute;left:460px;top:262px;width:200px;text-align:center"><div style="display:grid;place-items:center;color:var(--green)">${ic('audio',44)}</div><div class="b" style="margin-top:6px">class-03.m4a</div></div><div style="position:absolute;inset:auto 0 190px;text-align:center"><h3>${t('ছেড়ে দাও, লিখে ফেলি','Let go, I will write it')}</h3><p class="soft" style="margin-top:6px">${t('অডিও বা ভিডিও, একসাথে অনেকগুলোও চলবে','Audio or video, several at once is fine')}</p></div>`),['The menu line sags under the weight of the file and follows the pointer (spring: 240 ms, one small bounce). Dropping it plucks the line straight.','Unsupported file: the line does not bend, and the text says which kinds work.']],
+H4:['Search',()=>win(`<div class="row" style="height:34px;flex:none"><div class="g"></div>${WINB}</div><div class="row" style="padding:10px 40px 0;height:52px;border-bottom:2px solid var(--green);flex:none">${ic('search',22,'var(--green)')}<span style="font:600 24px/1.6 'Anek Bangla'">সেটিংস</span><span style="width:2px;height:24px;background:var(--green)"></span><div class="g"></div><span class="soft s14">${t('৩টা পাওয়া গেছে','3 found')}</span>${key('Esc')}</div>${mid([['নকশার মিটিং',t('আজ · ১৮:০২','Today · 18:02'),'ডিজাইন প্রায় শেষ। শুধু <span class="cur">সেটিংস</span> পাতাটা বাকি।'],['নকশার মিটিং',t('আজ · ৩১:১০','Today · 31:10'),'<span class="cur">সেটিংস</span> পাতায় রং বদলানোর উপায় থাকবে।'],['সাপ্তাহিক মিটিং',t('২৮ ডিসে · ০৪:২২','28 Dec · 4:22'),'ফোনের <span class="cur">সেটিংস</span> থেকে অনুমতি দিতে হবে।']].map((x,i)=>`<div style="padding:14px 16px;margin:0 -16px;border-radius:10px;${i?'':'background:var(--tint)'}"><div class="row s14"><b>${x[0]}</b><span class="soft num">${x[1]}</span></div><div class="tx" style="font-size:17px">${x[2]}</div></div>`).join(''))}`),['Results are sentences, not files. Enter opens the transcript at that word and is ready to play.']],
+R1:['Before a recording',()=>win(nav('k')+homeBody().replace('flex:1;','flex:1;opacity:.35;')+`<div class="pop" style="left:110px;top:172px;width:470px;padding:22px 24px">
+ <div class="fld">${t('নাম দাও (না দিলেও চলবে)','Title (optional)')}</div>
+ ${[['mic',t('আমার মাইক','My microphone'),t('ল্যাপটপের মাইক','Laptop microphone'),16,1],['audio',t('কম্পিউটারের শব্দ','Computer sound'),t('কলে ওপাশের মানুষের কথা','The other people in a call'),11,0]].map(x=>`<div class="row" style="padding:14px 0 10px">${ic(x[0],22,'var(--green)')}<div style="width:190px"><div class="b">${x[1]}</div><div class="soft s13">${x[2]}</div></div>${wave(118,30,{a:x[3],c:'var(--green)',sw:2})}<div class="g"></div>${sw(1)}</div>`).join('')}
+ <div style="padding:8px 0 18px">${seg(langs(),0)}</div><div class="row"><button class="btn r">${ic('mic',18)}${t('শুরু করো','Start')}</button><span class="soft s13">${t('অন্যদের আগে জানিয়ে নাও।','Tell the others first.')}</span></div></div>`),['Hangs under the word Record. Both small lines already move, so the user sees that each sound works before starting.','Speakers on and both sources selected: show "Headphones give a cleaner text".']],
+R2:['Recording: two voices, one line',()=>win(`<div class="row" style="height:34px;flex:none"><div class="g"></div>${WINB}</div><div class="row" style="padding:0 36px;height:60px;flex:none"><h4>${t('নকশার মিটিং','নকশার মিটিং')}</h4><div class="g"></div><span class="num" style="font:600 44px/1 'Anek Bangla'">${n('12:48')}</span></div>
+ <div style="position:relative;height:190px;flex:none">${wave(1120,190,{m:'duo',a:78,sw:3.5})}<span class="b s14" style="position:absolute;left:36px;top:0">${t('তুমি','You')}</span><span class="b s14" style="position:absolute;left:36px;bottom:0">${t('ওপাশ','Other side')}</span></div>
+ <div style="flex:1;overflow:hidden;padding-top:26px">${par(0,t('ওপাশ','Other side'),'12:21','ডিজাইন প্রায় শেষ। শুধু সেটিংস পাতাটা বাকি। I will finish it by Thursday.')}${par(1,t('তুমি','You'),'12:40','তাহলে শুক্রবার আমরা <span class="soft">পরীক্ষা শুরু করতে পারি</span>')}</div>
+ <div class="row" style="padding:0 36px 24px;flex:none;gap:14px"><button class="btn r">${ic('stop',18)}${t('শেষ করো','Stop')}</button><button class="btn o">${ic('pause',18)}${t('থামাও','Pause')}</button><button class="btn t">${ic('bookmark',18)}${t('মনে রাখো','Bookmark')} ${key('B')}</button><div class="g"></div><span class="soft s14">${t('খসড়া, শেষে ঠিক হবে','Draft, improves when you stop')}</span><button class="btn t">${t('ছোট করো','Make small')}</button></div>`),['Your voice pushes the line up, the other side pulls it down. Anyone sees who is talking without reading a label, and no colour is needed for it.','New sound enters at the right and moves left, 90 px per second.','With one source only, the line moves both ways like on the phone.']],
+R3:['Recording, made small',()=>scene(doc+'<span class="car"></span></p>',`<div class="ab" style="left:640px;top:64px;width:440px;height:60px;background:#10231D;color:#fff;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.3);display:flex;align-items:center;gap:12px;padding:0 12px 0 18px"><span class="num b">${n('12:48')}</span>${wave(236,48,{m:'duo',a:18,c:'#FF6B70',sw:2.4})}<span class="g"></span>${ic('bookmark',20)}<span style="width:36px;height:36px;border-radius:50%;background:#FF6B70;color:#2B0508;display:grid;place-items:center">${ic('stop',20)}</span></div>`),['Always on top, movable, 440 x 60. Double click opens the full window. While another Shuno page is open, the menu line itself shows this same red line (P2).']],
+T1:['Transcript: the line is the player',()=>win(trans()),['The whole recording lies across the window. Up is you, down is the other side, flags are bookmarks. Click or drag anywhere on it to play from there.','Click a word to play from it. Double click to edit in place, like any text editor. Edited words keep their time.','Keys: Space play, left and right 5 s, Ctrl F find, B bookmark. None of them work while typing in the text.','Text column is 660 wide at 18/31.5. Names sit in the left margin, notes in the right.']],
+T2:['Names and export',()=>win(trans(`<div class="pop" style="left:60px;top:352px;width:290px;padding:8px 0"><div class="soft s13" style="padding:6px 14px">${t('এটা কে?','Who is this?')}</div><div class="mi b">${ic('check',18,'var(--green)')}${t('নীলা','Nila')}</div><div class="mi"><span style="width:18px"></span>${t('রাফি','Rafi')}</div><div class="mi gr b">${ic('plus',18)}${t('নতুন নাম','New name')}</div><div class="sep"></div><div class="mi s14">${t('ওপাশের সব লেখায়','All text from the other side')}<span class="g"></span>${sw(1)}</div></div>
+ <div class="pop" style="right:64px;top:82px;width:300px;padding:8px 0">${[['copy',t('লেখা কপি করো','Copy text'),'Ctrl C'],['text',t('লেখার ফাইল','Text file'),'TXT'],['edit',t('Word-এ খোলার ফাইল','For Word'),'DOCX'],['captions',t('সাবটাইটেল','Subtitles'),'SRT'],['audio',t('অডিও','Audio'),'FLAC']].map(x=>`<div class="mi">${ic(x[0],18,'var(--soft)')}${x[1]}<span class="g"></span><span class="soft s13">${x[2]}</span></div>`).join('')}<div class="sep"></div><div class="mi s14">${t('সময় সহ','Include times')}<span class="g"></span>${sw(1)}</div><div class="mi s14">${t('নাম সহ','Include names')}<span class="g"></span>${sw(1)}</div></div>`)),['Two separate menus, drawn together here only to save space.','You and the other side come from the two sound sources, so they are always right. Several people on the other side still need names by hand.']],
+F1:['First start',()=>win(`<div class="row" style="height:34px"><div class="g"></div>${WINB}</div><div style="flex:1;display:flex;flex-direction:column;justify-content:center"><div class="hl" style="--fs:150px;--y:calc(150px*.482);--t:14.4px;--lc:var(--green);justify-content:center;color:var(--green)">${h('শুনো')}</div><p style="text-align:center;font:500 24px/1.5 'Anek Bangla';margin-top:6px">${t('তুমি বলো, শুনো লিখবে।','You speak. Shuno writes.')}</p></div><div style="height:96px"></div>`),['2.5 s: the line enters from the left edge, moves like a voice, becomes straight, and the letters come down from it. Click or any key skips.','Meanwhile the built-in languages unpack. If that is not finished, the sentence stays and the line settles from left to right as progress.']],
+F2:['Learn it by doing it',()=>win(`<div class="row" style="height:34px"><div class="g"></div>${WINB}</div><div style="width:720px;margin:0 auto;padding-top:60px;flex:1"><h3>${t('চেপে ধরো, বলো, ছেড়ে দাও','Hold, speak, let go')}</h3><p class="soft" style="font-size:17px;margin-top:6px">${key('Ctrl')} ${key('Alt')} ${key('Space')} &nbsp;${t('এখন এখানেই চেষ্টা করো।','Try it right here.')}</p>
+ <div style="margin-top:34px;height:250px;background:var(--surface);border-radius:12px;box-shadow:inset 0 0 0 1px var(--line);padding:24px 28px;position:relative" class="tx">আজ আবহাওয়া খুব সুন্দর। <span style="display:inline-block;width:2px;height:24px;background:var(--ink);vertical-align:-5px"></span><div style="position:absolute;left:226px;top:64px">${slate(420,.5,'Let’s start the meeting',`<span>${n('0:03')}</span>`).replace('class="wd"','class="wd" style="top:19px"')}</div></div>
+ <p class="soft s14" style="margin-top:16px">${t('একবার চেপে ছেড়ে দিলে শুনতেই থাকবে, আবার চাপলে থামবে।','A short press keeps listening until you press again.')}</p></div><div class="row" style="padding:0 200px 40px"><button class="btn t">${t('অন্য কী বেছে নাও','Choose another key')}</button><div class="g"></div><button class="btn">${t('এগিয়ে যাও','Continue')}</button></div>`),['Real recognition in a real text box. This is also the microphone permission moment.','If the keys are taken by another app, say so here and offer two free ones.']],
+F3:['What the computer must allow',()=>win(`<div class="row" style="height:34px;padding-left:14px">${MACB}</div><div style="width:720px;margin:0 auto;padding-top:60px;flex:1"><h3>${t('তিনটা অনুমতি','Three permissions')}</h3><p class="soft" style="font-size:17px;margin:6px 0 22px">${t('যেটা দরকার নেই, বন্ধ রাখতে পারো।','Leave off what you do not need.')}</p>${setrow(`<b>${t('মাইক্রোফোন','Microphone')}</b>`,t('তোমার কথা শোনার জন্য','To hear you'),`<span class="row gr b s14" style="gap:4px">${ic('check',18)}${t('চালু','On')}</span>`)}${setrow(`<b>${t('অ্যাক্সেসিবিলিটি','Accessibility')}</b>`,t('কার্সরের জায়গা খুঁজে সেখানে লেখা বসাতে। স্ক্রিনের কিছু জমা রাখে না।','To find the cursor and put words there. Nothing on your screen is saved.'),`<button class="btn o">${t('সেটিংস খোলো','Open Settings')}</button>`)}${setrow(`<b>${t('কম্পিউটারের শব্দ','Computer sound')}</b>`,t('কলে ওপাশের কথা লেখার জন্য। পরে চাইলেও হবে।','To write the other side of a call. You can do this later.'),`<button class="btn o">${t('অনুমতি দাও','Allow')}</button>`)}</div><div class="row" style="padding:0 200px 40px"><div class="g"></div><button class="btn">${t('শুরু করি','Start using Shuno')}</button></div>`),['macOS shows all three. Windows skips this page if the microphone works. Linux shows only what its desktop asks for.','State updates by itself when the user comes back from Settings.']],
+L1:['Languages',()=>win(nav('l')+mid(`<div style="margin-bottom:20px">${seg([t('স্মার্ট: বাংলা + English','Smart: বাংলা + English'),t('শুধু বাংলা','বাংলা only'),t('শুধু English','English only')],0)}</div><div class="fld" style="margin-bottom:8px">${ic('search',18)}${t('ভাষা খোঁজো','Search languages')}</div>${[['বাংলা',t('অ্যাপের সাথেই আছে','Included'),1],['English',t('অ্যাপের সাথেই আছে','Included'),1],['हिन्दी',t('হিন্দি','Hindi'),0],['العربية',t('আরবি · নামছে ৬২%','Arabic · Downloading 62%'),2],['Español',t('স্প্যানিশ','Spanish'),0],['Français',t('ফরাসি','French'),0]].map(x=>setrow(`<b>${x[0]}</b>`,x[1],x[2]===1?ic('check',20,'var(--green)'):x[2]===2?wave(150,16,{m:'settle',p:.62,a:5,c:'var(--green)'})+ib('close'):`<button class="btn t">${ic('download',18)}${t('নামাও','Download')}</button>`)).join('')}`)),['Rows are examples. Real names and sizes come from the model list.']],
+W1:['My words',()=>win(nav('w')+mid(`<p class="soft" style="margin-bottom:16px">${t('নাম বা বিশেষ শব্দ লিখে রাখো। চিনতে সাহায্য করবে, তবে প্রতিবার ঠিক হবে এমন নয়।','Add names and special words. This helps, but it will not be right every time.')}</p><div class="fld" style="box-shadow:inset 0 0 0 1.5px var(--green)">${ic('plus',18,'var(--green)')}${t('শব্দ লিখে Enter চাপো','Type a word and press Enter')}</div><div style="display:flex;flex-wrap:wrap;gap:10px;padding:18px 0 34px">${['নীলা','সাভার','Kotlin','রবীন্দ্র সরোবর','বেনাপোল','PostgreSQL'].map(x=>`<span class="row" style="gap:6px;height:38px;padding:0 8px 0 14px;border-radius:8px;background:var(--tint)">${x}${ic('close',16,'var(--soft)')}</span>`).join('')}</div><h4 style="margin-bottom:6px">${t('ভুল লিখলে বদলে দাও','Fix words it gets wrong')}</h4>${[['কটলিন','Kotlin'],['সাবার','সাভার']].map(x=>setrow(`<span class="row" style="gap:16px"><span style="width:150px">${x[0]}</span>${ic('next',18,'var(--soft)')}<b>${x[1]}</b></span>`,'',ib('close'))).join('')}<div class="row gr b" style="height:54px">${ic('plus',18)}${t('আরেকটা','Add another')}</div>`)),['Selecting a word in a transcript and choosing "Always write it like this" adds a row here.']],
+S1:['Settings',()=>win(nav('s')+mid(`<h4>${t('বলে লেখা','Voice typing')}</h4>${setrow(t('চাবি','Keys'),t('ধরে রাখলে ছাড়া পর্যন্ত, একবার চাপলে আবার চাপা পর্যন্ত','Hold to talk, or press once to keep listening'),key('Ctrl Alt Space'))}${setrow(t('স্ক্রিনের পাশের সুতো','Thread at the screen edge'),'',sw(1))}${setrow(t('চুপ থাকলে নিজে থামবে','Stop when I am silent'),t('শুধু একবার চেপে শুরু করলে','Only after a single press'),seg([t('না','No'),t('৮ সে','8 s'),t('২০ সে','20 s')],1))}<h4 style="margin-top:26px">${t('রেকর্ড','Recording')}</h4>${setrow(t('মাইক্রোফোন','Microphone'),t('ল্যাপটপের মাইক','Laptop microphone'),wave(90,22,{a:8,c:'var(--green)',sw:2}))}${setrow(t('লেখার পর অডিও রাখো','Keep audio after writing'),t('এখন ১৪০ MB','140 MB now'),sw(1))}<h4 style="margin-top:26px">${t('অ্যাপ','App')}</h4>${setrow(t('কম্পিউটারের সাথে চালু হবে','Start with the computer'),'',sw(0))}${setrow(t('ভাষা ও রং','Language and theme'),'',seg(['বাংলা','English'],lang==='bn'?0:1)+seg([t('আলো','Light'),t('রাত','Dark'),t('নিজে','Auto')],2))}`)),['One page, no tabs. It scrolls: About, licenses, permissions check and the command line help come after App.']],
+P1:['The same window on macOS and GNOME',()=>`<div class="win" style="display:block;background:var(--line);padding:0"><div style="height:355px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column">${nav('k','mac')+homeBody().replace('Ctrl R','⌘ R')}</div><div style="height:10px"></div><div style="height:355px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column">${nav('k','gnome')+homeBody()}</div></div>`,['Only the window buttons and the key names change. Everything above the line is the drag area.','KDE and tiling desktops: use the system title bar when the desktop asks for it, and drop the 34 px strip.']],
+P2:['Recording seen from another page',()=>win(nav('k','win',`<span class="num b" style="color:var(--red);font-size:16px">${n('12:48')}</span><button class="btn r" style="height:32px;padding:0 14px;font-size:14px">${ic('stop',16)}${t('শেষ করো','Stop')}</button>`)+homeBody()),['The menu line itself becomes the recording. The words drop 16 px so the moving line never crosses them, and go back when it ends. Clicking the line opens R2.']]
+};
+const G=[['type','Voice typing in any app','No button floats over your work. A piece of thread rests at the screen edge, and the line comes to the cursor when you speak. The editor is only an example.',['K1','K2','K3','K4','K5','K6','K7']],['notes','Notes','',['H1','H2','H3','H4']],['rec','Recording','',['R1','R2','R3','P2']],['text','Transcript','',['T1','T2']],['start','First start','',['F1','F2','F3']],['set','Languages, words, settings','',['L1','W1','S1']],['os','Windows, macOS, Linux','',['P1']]];
+function page(){return `<div class="wrap top"><div style="color:var(--green);margin:0 0 14px -6px">${mark(120)}</div><h1>Shuno on the desktop</h1><p>Bangla letters hang from a line. On the phone that line is the voice. On the desktop it is also the window: the menu, the days, the player and the typing all hang from it.</p></div>
+<div class="bar"><div class="wrap">${G.map(g=>`<a href="#${g[0]}">${g[1]}</a>`).join('')}<span class="g"></span><button id="lg">${lang==='bn'?'English':'বাংলা'}</button><button id="th">${theme==='light'?'Dark':'Light'}</button></div></div>
+<div class="wrap">${G.map(g=>`<section id="${g[0]}"><h2>${g[1]}</h2>${g[2]?`<p>${g[2]}</p>`:''}${g[3].map(k=>`<figure id="${k}">${S[k][1]()}<figcaption><b>${k}. ${S[k][0]}</b><ul>${S[k][2].map(x=>`<li>${x}</li>`).join('')}</ul></figcaption></figure>`).join('')}</section>`).join('')}
+<section style="padding-bottom:80px"><h2>Rules for everything else</h2><div class="tok s14"><p><b>Line.</b> Thickness is .096 of the title size, so 2 px at 21, 2.2 at 23. Straight means finished. Moving means sound or work. Nothing else in the app may move for decoration.</p><p><b>Size.</b> Text 15, second text 14 and 13, titles Anek Bangla 600. Buttons 40 high, icon buttons 36. Window at least 760 x 520, text column never wider than 680.</p><p><b>Narrow window.</b> Under 900 wide, the right margin of the transcript closes and names move above the text. Day columns become 3, then 2.</p><p><b>Colour.</b> Same values as the phone. Red only while the microphone is open or something is missing. Thread and slate keep one look in both themes.</p><p><b>Keyboard.</b> Everything works without a mouse. Focus ring: 2 px green, 2 px away.</p><p><b>Less motion.</b> If the system asks for it: no waves. Show level as line thickness, 2 to 6 px.</p></div></section></div>`}
+function render(){document.documentElement.dataset.theme=theme;document.documentElement.lang=lang;const a=document.getElementById('app');
+ if(only){document.body.className='only';a.innerHTML=S[only][1]()}else{const y=scrollY;a.innerHTML=page();scrollTo(0,y);document.getElementById('lg').onclick=()=>{lang=lang==='bn'?'en':'bn';render()};document.getElementById('th').onclick=()=>{theme=theme==='light'?'dark':'light';render()}}draw(1.9)}
+render();
+if(!still){const t0=performance.now();let l=0;(function f(x){if(x-l>32){l=x;draw((x-t0)/1000)}requestAnimationFrame(f)})(t0)}
+</script></body></html>
