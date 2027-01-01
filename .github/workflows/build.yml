@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   tools:
-    name: Verify CI tools
+    name: Verify CI tools & models
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -38,22 +38,24 @@ jobs:
         with:
           gradle-version: "9.6.0"
 
-      - name: Print tool versions
+      - name: Cache built-in models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models/cache
+          key: shuno-models-v1-${{ hashFiles('scripts/fetch-models.sh') }}
+
+      - name: Verify vendored TinyASR source
         run: |
           set -euo pipefail
-          {
-            echo "## Shuno CI Tool Versions (Step 1)"
-            echo ""
-            echo "| Tool | Version |"
-            echo "|---|---|"
-            echo "| rustc | \`$(rustc --version)\` |"
-            echo "| cargo | \`$(cargo --version)\` |"
-            echo "| clippy | \`$(cargo clippy --version)\` |"
-            echo "| java | \`$(java -version 2>&1 | head -n 1)\` |"
-            echo "| gradle | \`$(gradle --version | grep '^Gradle ')\` |"
-            echo "| git | \`$(git --version)\` |"
-            echo "| python3 | \`$(python3 --version)\` |"
-            echo "| sha256sum | \`$(sha256sum --version | head -n 1)\` |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
-          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          test -f rust/vendor/TINYASR_COMMIT
+          test -f rust/vendor/tinyasr/Cargo.toml
+          test -f rust/vendor/tinyasr/LICENSE
+          test -f rust/vendor/tinyasr/models.json
+          test -d rust/vendor/tinyasr/src
+          echo "Vendored TinyASR commit: $(cat rust/vendor/TINYASR_COMMIT)"
+
+      - name: Fetch and verify built-in models (SHA-256 + unpacked sizes)
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-models.sh --assets --unpack models/unpacked
+          ls -lh android/app/src/main/assets/models/ models/unpacked/
