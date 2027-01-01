@@ -181,7 +181,8 @@ jobs:
       - name: Run unit tests, lint, and build QA + Debug APKs
         run: |
           set -euo pipefail
-          gradle -p android testDebugUnitTest lintQa assembleQa assembleDebug assembleDebugAndroidTest
+          gradle -p android testDebugUnitTest assembleDebug assembleDebugAndroidTest
+          gradle -p android lintQa assembleQa
 
       - name: Verify 16 KB page alignment for all .so files inside QA APK (libshuno + JNA)
         run: |
