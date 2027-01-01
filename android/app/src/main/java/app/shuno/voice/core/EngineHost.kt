@@ -3,9 +3,16 @@ package app.shuno.voice.core
 import android.content.Context
 import app.shuno.voice.ffi.Engine
 import app.shuno.voice.ffi.LanguageMode
+import app.shuno.voice.ffi.LiveSession
+import app.shuno.voice.ffi.LiveUpdate
 import app.shuno.voice.ffi.WordOut
 import app.shuno.voice.ffi.engineVersion
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -17,13 +24,39 @@ data class TranscriptionResult(
     val speedX: Double,
 )
 
+class LiveHandle internal constructor(
+    private val session: LiveSession,
+    private val mutex: Mutex,
+    private val onTouch: () -> Unit,
+) {
+    suspend fun push(pcm16: ShortArray): LiveUpdate = withContext(Dispatchers.IO) {
+        onTouch()
+        mutex.withLock {
+            session.push(pcm16.asList())
+        }
+    }
+
+    suspend fun finish(): LiveUpdate = withContext(Dispatchers.IO) {
+        onTouch()
+        try {
+            mutex.withLock {
+                session.finish()
+            }
+        } finally {
+            session.close()
+        }
+    }
+}
+
 class EngineHost(
     private val context: Context,
     private val modelStore: ModelStore,
     private val testInfo: TestInfoStore,
 ) {
     private val mutex = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var engine: Engine? = null
+    private var idleUnloadJob: Job? = null
 
     suspend fun ensureReady(onUnpackProgress: (Float, String) -> Unit = { _, _ -> }): Int =
         withContext(Dispatchers.IO) {
@@ -40,9 +73,23 @@ class EngineHost(
                     engine = Engine(modelStore.builtInModelPaths(), testInfo.keepTwoModels())
                     testInfo.modelLoadMs = (System.nanoTime() - t0) / 1_000_000L
                 }
+                scheduleIdleUnload()
                 ver
             }
         }
+
+    suspend fun startLive(
+        mode: LanguageMode = LanguageMode.Smart,
+        phrases: List<String> = emptyList(),
+    ): LiveHandle = withContext(Dispatchers.IO) {
+        ensureReady()
+        val session = mutex.withLock {
+            cancelIdleUnload()
+            val eng = engine ?: throw IllegalStateException("Engine not initialized")
+            eng.startLive(mode, phrases)
+        }
+        LiveHandle(session, mutex) { scheduleIdleUnload() }
+    }
 
     suspend fun transcribeWav(
         wavPath: String,
@@ -53,6 +100,7 @@ class EngineHost(
     ): TranscriptionResult = withContext(Dispatchers.IO) {
         ensureReady()
         val eng = mutex.withLock {
+            cancelIdleUnload()
             engine ?: throw IllegalStateException("Engine not initialized")
         }
         val t0 = System.nanoTime()
@@ -72,9 +120,6 @@ class EngineHost(
             val speedX = if (audioDurationSecs > 0.0) audioDurationSecs / elapsedSecs else 0.0
             testInfo.lastAudioSecs = audioDurationSecs
             testInfo.lastSpeedX = speedX
-            if (testInfo.modelLoadMs == 0L) {
-                testInfo.modelLoadMs = elapsedMs
-            }
 
             TranscriptionResult(
                 words = finalWords,
@@ -84,14 +129,33 @@ class EngineHost(
             )
         } finally {
             job.close()
+            scheduleIdleUnload()
         }
     }
 
     fun unloadModels() {
+        cancelIdleUnload()
         engine?.unloadModels()
     }
 
+    private fun cancelIdleUnload() {
+        idleUnloadJob?.cancel()
+        idleUnloadJob = null
+    }
+
+    private fun scheduleIdleUnload() {
+        idleUnloadJob?.cancel()
+        idleUnloadJob = scope.launch {
+            delay(IDLE_UNLOAD_MS)
+            mutex.withLock {
+                engine?.unloadModels()
+            }
+        }
+    }
+
     companion object {
+        private const val IDLE_UNLOAD_MS = 120_000L // 2 idle minutes (Section 6.4)
+
         fun joinWords(words: List<WordOut>): String = buildString {
             words.forEachIndexed { idx, w ->
                 if (idx > 0) {
