@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = ["shuno-core", "shuno-cli"]
+exclude = ["vendor/tinyasr"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+# No panic = "abort": UniFFI must catch panics.
+# No strip: the binding generator reads metadata. Gradle strips the APK copy.
