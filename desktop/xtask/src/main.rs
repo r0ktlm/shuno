@@ -298,7 +298,7 @@ fn cmd_package(repo_root: &Path, desktop_dir: &Path, bundled_models: bool) -> Re
 
     let mut cmd = Command::new("cargo");
     cmd.current_dir(desktop_dir);
-    cmd.args(["build", "--release", "--locked", "-p", "shuno-desktop"]);
+    cmd.args(["build", "--release", "-p", "shuno-desktop"]);
     if bundled_models {
         cmd.args(["--features", "bundled-models"]);
     }

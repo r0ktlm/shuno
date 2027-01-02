@@ -1,5 +1,8 @@
 //! OS-isolated platform layer. Only files under `platform/` may touch OS APIs.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
@@ -7,9 +10,11 @@ pub mod macos;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
-/// Known terminal applications that expect `Ctrl+Shift+V` instead of `Ctrl+V`.
+/// Known terminal applications (or Windows window classes) that expect `Ctrl+Shift+V` instead of `Ctrl+V`.
 pub const TERMINAL_APPS: &[&str] = &[
     "windowsterminal",
+    "cascadia_hosting_window_class",
+    "consolewindowclass",
     "wt",
     "cmd",
     "powershell",
@@ -78,14 +83,60 @@ pub struct PermissionState {
     pub available: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HotkeySignal {
+    Down,
+    Up,
+}
+
+/// Drop guard that stops a background global hotkey listener thread.
+pub struct HotkeyGuard {
+    stop: Arc<AtomicBool>,
+}
+
+impl HotkeyGuard {
+    pub fn new(stop: Arc<AtomicBool>) -> Self {
+        Self { stop }
+    }
+
+    pub fn noop() -> Self {
+        Self {
+            stop: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+
+impl Drop for HotkeyGuard {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 pub trait Platform: Send + Sync {
     fn focus_info(&self) -> FocusInfo;
     fn caret_rect(&self) -> Option<ScreenRect>;
     fn insert(&self, text: &str, mode: InsertMode) -> InsertResult;
     fn undo_last(&self) -> bool;
     fn prepare_overlay(&self, window: &slint::Window);
+    fn prepare_overlay_by_title(&self, _title: &str) {}
+    fn primary_screen_size(&self) -> ScreenRect {
+        ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }
+    }
+    fn register_global_hotkey(
+        &self,
+        _hotkey: &str,
+        _on_signal: Box<dyn Fn(HotkeySignal) + Send + Sync>,
+    ) -> Result<HotkeyGuard, String> {
+        Ok(HotkeyGuard::noop())
+    }
     fn permissions(&self) -> Vec<PermissionState>;
     fn open_permission(&self, which: Permission);
+    fn open_url(&self, _url: &str) {}
     fn set_start_with_system(&self, on: bool) -> Result<(), String>;
     fn fullscreen_app_active(&self) -> bool;
     fn os_name(&self) -> &'static str;

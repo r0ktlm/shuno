@@ -103,6 +103,12 @@ impl Platform for LinuxPlatform {
 
     fn open_permission(&self, _which: Permission) {}
 
+    fn open_url(&self, url: &str) {
+        if url.starts_with("https://") || url.starts_with("http://") {
+            let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        }
+    }
+
     fn set_start_with_system(&self, on: bool) -> Result<(), String> {
         let home = env::var("HOME").map_err(|_| "HOME not set".to_string())?;
         let dir = PathBuf::from(home).join(".config").join("autostart");

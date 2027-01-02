@@ -313,6 +313,20 @@ impl Database {
         Ok(())
     }
 
+    pub fn rename_transcript(&self, id: i64, new_title: &str) -> Result<(), String> {
+        let trimmed = new_title.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        self.conn
+            .execute(
+                "UPDATE transcripts SET title = ?1 WHERE id = ?2",
+                params![trimmed, id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn set_speaker(
         &self,
         transcript_id: i64,

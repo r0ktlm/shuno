@@ -109,6 +109,12 @@ impl Platform for MacosPlatform {
         let _ = Command::new("open").arg(url).spawn();
     }
 
+    fn open_url(&self, url: &str) {
+        if url.starts_with("https://") || url.starts_with("http://") {
+            let _ = Command::new("open").arg(url).spawn();
+        }
+    }
+
     fn set_start_with_system(&self, _on: bool) -> Result<(), String> {
         Ok(())
     }

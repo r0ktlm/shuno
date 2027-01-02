@@ -41,10 +41,6 @@ jobs:
         with:
           toolchain: "1.101.0"
 
-      - name: Fetch verified core models
-        shell: bash
-        run: bash scripts/fetch-models.sh --cache-dir models/cache
-
       - name: Build release binary
         working-directory: desktop
         shell: bash
@@ -53,7 +49,7 @@ jobs:
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             export RUSTFLAGS="-C target-feature=+crt-static"
           fi
-          cargo build --release --locked -p shuno-desktop --features bundled-core
+          cargo build --release -p shuno-desktop
           mkdir -p dist
           OUT="Shuno-${VERSION}-${{ matrix.label }}${{ matrix.ext }}"
           if [[ "${{ runner.os }}" == "Windows" ]]; then

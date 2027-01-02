@@ -10,6 +10,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::brand;
 use crate::data::models::{SPEC_BN, SPEC_EN, SPEC_LID, SPEC_VAD, verify_and_unpack_gz_bytes};
 
 pub const MODELS_JSON_URL: &str =
@@ -30,6 +31,7 @@ pub struct LanguageItem {
     pub native_name: String,
     pub display_name_bn: String,
     pub display_name_en: String,
+    pub size_label: String,
     pub file_name: String,
     pub url: String,
     pub expected_sha256: Option<String>,
@@ -67,24 +69,25 @@ pub fn resolve_catalog(entries: &[CatalogEntry], lib_version: u32) -> BTreeMap<S
 
 pub fn default_languages(models_dir: &Path) -> Vec<LanguageItem> {
     let builtin = [
-        ("bn", "বাংলা", "বাংলা", "Bengali", SPEC_BN.unpacked_name, SPEC_BN.gz_name, Some(SPEC_BN.gz_sha256), SPEC_BN.unpacked_bytes),
-        ("en", "English", "ইংরেজি", "English", SPEC_EN.unpacked_name, SPEC_EN.gz_name, Some(SPEC_EN.gz_sha256), SPEC_EN.unpacked_bytes),
-        ("hi", "हिन्दी", "হিন্দি", "Hindi", "hi-mr-ur.tzf", "hi-mr-ur.tzf.gz", None, 0),
-        ("ar", "العربية", "আরবি", "Arabic", "ar.tzf", "ar.tzf.gz", None, 0),
-        ("es", "Español", "স্প্যানিশ", "Spanish", "es-it-pt.tzf", "es-it-pt.tzf.gz", None, 0),
-        ("fr", "Français", "ফরাসি", "French", "fr-de.tzf", "fr-de.tzf.gz", None, 0),
-        ("ur", "اردو", "উর্দু", "Urdu", "hi-mr-ur.tzf", "hi-mr-ur.tzf.gz", None, 0),
-        ("ja", "日本語", "জাপানি", "Japanese", "ja.tzf", "ja.tzf.gz", None, 0),
-        ("ko", "한국어", "কোরিয়ান", "Korean", "ko.tzf", "ko.tzf.gz", None, 0),
+        ("bn", "বাংলা", "বাংলা", "Bengali", "35 MB", SPEC_BN.unpacked_name, SPEC_BN.gz_name, Some(SPEC_BN.gz_sha256), SPEC_BN.unpacked_bytes),
+        ("en", "English", "ইংরেজি", "English", "33 MB", SPEC_EN.unpacked_name, SPEC_EN.gz_name, Some(SPEC_EN.gz_sha256), SPEC_EN.unpacked_bytes),
+        ("hi", "हिन्दी", "হিন্দি", "Hindi", "38 MB", "hi-mr-ur.tzf", "hi-mr-ur.tzf.gz", None, 0),
+        ("ar", "العربية", "আরবি", "Arabic", "34 MB", "ar.tzf", "ar.tzf.gz", None, 0),
+        ("es", "Español", "স্প্যানিশ", "Spanish", "36 MB", "es-it-pt.tzf", "es-it-pt.tzf.gz", None, 0),
+        ("fr", "Français", "ফরাসি", "French", "36 MB", "fr-de.tzf", "fr-de.tzf.gz", None, 0),
+        ("ur", "اردو", "উর্দু", "Urdu", "38 MB", "hi-mr-ur.tzf", "hi-mr-ur.tzf.gz", None, 0),
+        ("ja", "日本語", "জাপানি", "Japanese", "35 MB", "ja.tzf", "ja.tzf.gz", None, 0),
+        ("ko", "한국어", "কোরিয়ান", "Korean", "35 MB", "ko.tzf", "ko.tzf.gz", None, 0),
     ];
 
     builtin
         .into_iter()
-        .map(|(code, native, bn, en, unpacked, gz, sha, unpacked_bytes)| LanguageItem {
+        .map(|(code, native, bn, en, size, unpacked, gz, sha, unpacked_bytes)| LanguageItem {
             code: code.to_string(),
             native_name: native.to_string(),
             display_name_bn: bn.to_string(),
             display_name_en: en.to_string(),
+            size_label: size.to_string(),
             file_name: unpacked.to_string(),
             url: format!("{MODELS_BASE_URL}/{gz}"),
             expected_sha256: sha.map(String::from),
@@ -94,9 +97,101 @@ pub fn default_languages(models_dir: &Path) -> Vec<LanguageItem> {
         .collect()
 }
 
+/// Check if core VAD/LID and the model(s) needed by `speech_mode` are already on disk.
+pub fn models_ready_for_mode(models_dir: &Path, speech_mode: &str) -> bool {
+    let core_ok = models_dir.join(SPEC_VAD.unpacked_name).is_file()
+        && models_dir.join(SPEC_LID.unpacked_name).is_file();
+    if !core_ok {
+        return false;
+    }
+    match speech_mode {
+        "bn" => models_dir.join(SPEC_BN.unpacked_name).is_file(),
+        "en" => models_dir.join(SPEC_EN.unpacked_name).is_file(),
+        "smart" => {
+            models_dir.join(SPEC_BN.unpacked_name).is_file()
+                && models_dir.join(SPEC_EN.unpacked_name).is_file()
+        }
+        other => default_languages(models_dir)
+            .into_iter()
+            .find(|l| l.code == other)
+            .map(|l| l.installed)
+            .unwrap_or(false),
+    }
+}
+
+/// Download any missing core (VAD + LID) and speech language models required for `speech_mode`,
+/// reporting unified overall percentage `0..=100` and the active code being downloaded.
+pub fn ensure_models_for_mode<F>(
+    models_dir: &Path,
+    speech_mode: &str,
+    mut on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str, u8),
+{
+    let mut queue: Vec<(String, String, std::path::PathBuf, Option<String>, u64)> = Vec::new();
+
+    for spec in [&SPEC_VAD, &SPEC_LID] {
+        let dest = models_dir.join(spec.unpacked_name);
+        if !dest.is_file() {
+            queue.push((
+                spec.code.to_string(),
+                format!("{MODELS_BASE_URL}/{}", spec.gz_name),
+                dest,
+                Some(spec.gz_sha256.to_string()),
+                spec.unpacked_bytes,
+            ));
+        }
+    }
+
+    let wanted_codes: Vec<&str> = match speech_mode {
+        "smart" => vec!["bn", "en"],
+        "en" => vec!["en"],
+        "bn" => vec!["bn"],
+        other => vec![other],
+    };
+
+    let catalog = default_languages(models_dir);
+    for code in wanted_codes {
+        if let Some(item) = catalog.iter().find(|i| i.code == code) {
+            let dest = models_dir.join(&item.file_name);
+            if !dest.is_file() {
+                queue.push((
+                    item.code.clone(),
+                    item.url.clone(),
+                    dest,
+                    item.expected_sha256.clone(),
+                    item.expected_unpacked_bytes,
+                ));
+            }
+        }
+    }
+
+    if queue.is_empty() {
+        return Ok(());
+    }
+
+    let total_steps = queue.len() as u64;
+    for (idx, (code, url, dest, sha, unpacked_bytes)) in queue.into_iter().enumerate() {
+        let base_pct = ((idx as u64) * 100) / total_steps;
+        let step_span = 100 / total_steps;
+        on_progress(&code, base_pct as u8);
+        download_and_install_model(&url, &dest, sha.as_deref(), unpacked_bytes, |p| {
+            let overall = (base_pct + (p.percent as u64 * step_span) / 100).min(99) as u8;
+            on_progress(&code, overall);
+        })?;
+    }
+    on_progress("done", 100);
+    Ok(())
+}
+
 /// Fetch live `models.json` from HuggingFace when the user opens the Languages page.
 pub fn fetch_remote_catalog() -> Result<Vec<CatalogEntry>, String> {
     let mut resp = ureq::get(MODELS_JSON_URL)
+        .header(
+            "User-Agent",
+            &format!("{}-Desktop/{}", brand::NAME_EN, env!("CARGO_PKG_VERSION")),
+        )
         .call()
         .map_err(|e| format!("Failed to fetch language list: {e}"))?;
     let body = resp
@@ -118,8 +213,12 @@ where
     F: FnMut(DownloadProgress),
 {
     let resp = ureq::get(url)
+        .header(
+            "User-Agent",
+            &format!("{}-Desktop/{}", brand::NAME_EN, env!("CARGO_PKG_VERSION")),
+        )
         .call()
-        .map_err(|e| format!("Download failed ({url}): {e}"))?;
+        .map_err(|e| format!("Download failed: {e}"))?;
 
     let total_bytes = resp
         .headers()
@@ -132,6 +231,7 @@ where
     let mut gz_buf = Vec::with_capacity(total_bytes.min(48 * 1024 * 1024) as usize);
     let mut chunk = [0u8; 64 * 1024];
     let mut downloaded = 0u64;
+    let mut last_pct: u8 = 255;
 
     loop {
         let n = reader
@@ -146,12 +246,15 @@ where
             .saturating_mul(100)
             .checked_div(total_bytes)
             .unwrap_or(0)
-            .min(100) as u8;
-        on_progress(DownloadProgress {
-            downloaded_bytes: downloaded,
-            total_bytes,
-            percent,
-        });
+            .min(99) as u8;
+        if percent != last_pct {
+            last_pct = percent;
+            on_progress(DownloadProgress {
+                downloaded_bytes: downloaded,
+                total_bytes,
+                percent,
+            });
+        }
     }
 
     verify_and_unpack_gz_bytes(
@@ -159,7 +262,14 @@ where
         expected_sha256.unwrap_or(""),
         expected_unpacked_bytes,
         dest_path,
-    )
+    )?;
+
+    on_progress(DownloadProgress {
+        downloaded_bytes: downloaded,
+        total_bytes: total_bytes.max(downloaded),
+        percent: 100,
+    });
+    Ok(())
 }
 
 /// Ensure core VAD + LID models exist (downloading if not bundled).

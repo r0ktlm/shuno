@@ -56,13 +56,13 @@ jobs:
       - name: Verify brand assets, i18n parity, and privacy network rules
         working-directory: desktop
         run: |
-          cargo run --locked -p xtask -- brand --check
-          cargo run --locked -p xtask -- check-i18n
-          cargo run --locked -p xtask -- check-network
+          cargo run -p xtask -- brand --check
+          cargo run -p xtask -- check-i18n
+          cargo run -p xtask -- check-network
 
       - name: Run Clippy
         working-directory: desktop
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings
 
   test:
     name: Unit & Integration Tests (${{ matrix.os }})
@@ -96,7 +96,7 @@ jobs:
 
       - name: Run desktop unit tests
         working-directory: desktop
-        run: cargo test --locked -p shuno-desktop
+        run: cargo test -p shuno-desktop
 
   build-desktop:
     name: Build ${{ matrix.label }}
@@ -148,11 +148,12 @@ jobs:
           path: models/cache
           key: shuno-models-v1-${{ hashFiles('scripts/fetch-models.sh') }}
 
-      - name: Fetch verified core models for slim binary
+      - name: Fetch verified core models for macOS source verify
+        if: runner.os == 'macOS'
         shell: bash
         run: bash scripts/fetch-models.sh --cache-dir models/cache --unpack models/unpacked
 
-      - name: Build slim Windows/Linux executable (bundled core VAD + LID)
+      - name: Build slim Windows/Linux executable (on-demand models)
         if: runner.os != 'macOS'
         working-directory: desktop
         shell: bash
@@ -160,7 +161,7 @@ jobs:
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             export RUSTFLAGS="-C target-feature=+crt-static"
           fi
-          cargo build --release --locked -p shuno-desktop --features bundled-core
+          cargo build --release -p shuno-desktop
           mkdir -p dist
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             cp target/release/shuno.exe "dist/${{ matrix.artifact }}"
@@ -228,7 +229,7 @@ jobs:
           prerelease: true
           make_latest: "false"
           body: |
-            Automated QA build for Windows and Linux (slim binary with bundled VAD + Language ID; Bangla & English download on first start).
+            Automated QA build for Windows and Linux (ultra-slim single binary; core VAD/LID and chosen speech language download automatically on first use).
             macOS is source-only: build locally with `cargo run -p xtask --release -- package`.
           files: |
             release-files/Shuno-*

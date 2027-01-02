@@ -1,7 +1,11 @@
 //! Windows platform implementation: caret rect, SendInput paste/Unicode typing,
-//! non-activating overlay hints, and HKCU Run autostart.
+//! real global hotkey via RegisterHotKey + GetAsyncKeyState, non-activating topmost
+//! overlays, browser URL opening, and HKCU Run autostart.
 
 use std::mem::size_of;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -10,18 +14,23 @@ use windows::Win32::System::Registry::{
     RegSetValueExW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_SHIFT, VK_V, VK_Z,
+    GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+    RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_F8, VK_F9, VK_SHIFT,
+    VK_SPACE, VK_V, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
+    FindWindowW, GWL_EXSTYLE, GUITHREADINFO, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo,
+    GetSystemMetrics, GetWindowLongW, GetWindowThreadProcessId, HWND_TOPMOST, MSG, PM_REMOVE,
+    PeekMessageW, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongW,
+    SetWindowPos, WM_HOTKEY, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::PCWSTR;
 
 use crate::brand;
 use crate::platform::{
-    FocusInfo, InsertMode, InsertResult, Permission, PermissionState, Platform, ScreenRect,
-    clipboard_paste_with_restore, is_terminal_app,
+    FocusInfo, HotkeyGuard, HotkeySignal, InsertMode, InsertResult, Permission, PermissionState,
+    Platform, ScreenRect, clipboard_paste_with_restore, is_terminal_app,
 };
 
 pub struct WindowsPlatform;
@@ -97,11 +106,46 @@ impl WindowsPlatform {
     }
 }
 
+fn parse_windows_hotkey(hotkey: &str) -> (HOT_KEY_MODIFIERS, u32) {
+    let mut mods = MOD_NOREPEAT;
+    let mut vk = VK_SPACE.0 as u32;
+
+    for raw in hotkey.split(['+', ' ']) {
+        let tok = raw.trim().to_ascii_lowercase();
+        match tok.as_str() {
+            "" => {}
+            "ctrl" | "control" => mods |= MOD_CONTROL,
+            "alt" => mods |= MOD_ALT,
+            "shift" => mods |= MOD_SHIFT,
+            "space" => vk = VK_SPACE.0 as u32,
+            "f8" => vk = VK_F8.0 as u32,
+            "f9" => vk = VK_F9.0 as u32,
+            s if s.len() == 1 => {
+                let b = s.as_bytes()[0].to_ascii_uppercase();
+                if b.is_ascii_alphanumeric() {
+                    vk = b as u32;
+                }
+            }
+            _ => {}
+        }
+    }
+    (mods, vk)
+}
+
 impl Platform for WindowsPlatform {
     fn focus_info(&self) -> FocusInfo {
         let hwnd: HWND = unsafe { GetForegroundWindow() };
+        let mut class_buf = [0u16; 128];
+        let class_name = unsafe {
+            let n = GetClassNameW(hwnd, &mut class_buf);
+            if n > 0 {
+                String::from_utf16_lossy(&class_buf[..n as usize])
+            } else {
+                String::new()
+            }
+        };
         FocusInfo {
-            app_id: format!("hwnd:{:?}", hwnd.0),
+            app_id: format!("hwnd:{:?}:{class_name}", hwnd.0),
             is_password_box: false,
             is_elevated: false,
         }
@@ -147,6 +191,17 @@ impl Platform for WindowsPlatform {
             return InsertResult::BlockedElevated;
         }
 
+        // Wait briefly for user to release Alt/Ctrl/Shift modifiers before sending Ctrl+V.
+        for _ in 0..40 {
+            let ctrl_down = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 };
+            let shift_down = unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) < 0 };
+            let alt_down = unsafe { GetAsyncKeyState(0x12) < 0 }; // VK_MENU
+            if !ctrl_down && !shift_down && !alt_down {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
         match mode {
             InsertMode::CopyOnly => {
                 if let Ok(mut cb) = arboard::Clipboard::new() {
@@ -172,8 +227,93 @@ impl Platform for WindowsPlatform {
         self.send_combo(true, false, VK_Z)
     }
 
-    fn prepare_overlay(&self, _window: &slint::Window) {
-        // Non-activating topmost styles applied when overlay window handle is created.
+    fn prepare_overlay(&self, _window: &slint::Window) {}
+
+    fn prepare_overlay_by_title(&self, title: &str) {
+        let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            if let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr()))
+                && !hwnd.0.is_null()
+            {
+                let cur = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                let extra = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST).0 as i32;
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, cur | extra);
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    fn primary_screen_size(&self) -> ScreenRect {
+        unsafe {
+            let w = GetSystemMetrics(SM_CXSCREEN).max(800);
+            let h = GetSystemMetrics(SM_CYSCREEN).max(600);
+            ScreenRect {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+            }
+        }
+    }
+
+    fn register_global_hotkey(
+        &self,
+        hotkey: &str,
+        on_signal: Box<dyn Fn(HotkeySignal) + Send + Sync>,
+    ) -> Result<HotkeyGuard, String> {
+        let (mods, vk) = parse_windows_hotkey(hotkey);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_t = Arc::clone(&stop);
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+
+        std::thread::Builder::new()
+            .name("shuno-hotkey".into())
+            .spawn(move || {
+                const HOTKEY_ID: i32 = 1;
+                let reg_res = unsafe { RegisterHotKey(None, HOTKEY_ID, mods, vk) };
+                if let Err(e) = reg_res {
+                    let _ = ready_tx.send(Err(format!("Hotkey already in use ({e})")));
+                    return;
+                }
+                let _ = ready_tx.send(Ok(()));
+
+                let mut msg = MSG::default();
+                let mut key_held = false;
+                while !stop_t.load(Ordering::Relaxed) {
+                    unsafe {
+                        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                            if msg.message == WM_HOTKEY && msg.wParam.0 == HOTKEY_ID as usize {
+                                key_held = true;
+                                on_signal(HotkeySignal::Down);
+                            }
+                        }
+                        if key_held && GetAsyncKeyState(vk as i32) >= 0 {
+                            key_held = false;
+                            on_signal(HotkeySignal::Up);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+
+                unsafe {
+                    let _ = UnregisterHotKey(None, HOTKEY_ID);
+                }
+            })
+            .map_err(|e| format!("spawn hotkey thread: {e}"))?;
+
+        match ready_rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(Ok(())) => Ok(HotkeyGuard::new(stop)),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err("Hotkey registration timed out".into()),
+        }
     }
 
     fn permissions(&self) -> Vec<PermissionState> {
@@ -200,6 +340,14 @@ impl Platform for WindowsPlatform {
         if which == Permission::Microphone {
             let _ = std::process::Command::new("cmd")
                 .args(["/C", "start", "ms-settings:privacy-microphone"])
+                .spawn();
+        }
+    }
+
+    fn open_url(&self, url: &str) {
+        if url.starts_with("https://") || url.starts_with("http://") {
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", url])
                 .spawn();
         }
     }

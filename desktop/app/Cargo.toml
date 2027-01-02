@@ -22,11 +22,20 @@ slint = { version = "1.19.1", default-features = false, features = [
     "std",
     "backend-winit",
     "renderer-femtovg",
-    "renderer-software",
     "accessibility",
 ] }
 cpal = "0.18.2"
-symphonia = { version = "0.6.1", features = ["all-codecs", "all-formats"] }
+symphonia = { version = "0.6.1", default-features = false, features = [
+    "mp3",
+    "wav",
+    "flac",
+    "ogg",
+    "vorbis",
+    "aac",
+    "isomp4",
+    "mkv",
+    "pcm",
+] }
 flacenc = "0.5.1"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 arboard = "3.7.0"
