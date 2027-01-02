@@ -1,0 +1,2664 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "tokens.slint";
+import {
+    PillButton,
+    ToggleSwitch,
+    KeyCap,
+    NavItem,
+    SegmentedOption,
+    TextField,
+    ProgressBar,
+    WaveVisualizer,
+} from "components.slint";
+
+export struct UiTranscriptItem {
+    id: int,
+    title: string,
+    preview: string,
+    meta: string,
+    day-group: string,
+}
+
+export struct UiParagraphItem {
+    id: int,
+    side: string,
+    speaker: string,
+    time-label: string,
+    text: string,
+}
+
+export struct UiLanguageItem {
+    code: string,
+    native-name: string,
+    subtitle: string,
+    size-label: string,
+    installed: bool,
+    downloading: bool,
+    progress-percent: int,
+}
+
+export struct UiReplacementItem {
+    id: int,
+    heard: string,
+    write-as: string,
+}
+
+export component MainWindow inherits Window {
+    title: "শুনো — Shuno";
+    min-width: 760px;
+    min-height: 520px;
+    preferred-width: 1120px;
+    preferred-height: 720px;
+    background: Theme.bg;
+    forward-focus: root-keys;
+
+    // Theme & localization state
+    in-out property <bool> dark-mode: false;
+    in-out property <bool> is-bangla: true;
+    in-out property <string> active-tab: "notes"; // "onboarding" | "notes" | "record" | "transcript" | "languages" | "words" | "settings"
+    in-out property <string> speech-mode: "bn"; // "bn" | "smart" | "en" | <lang code>
+    in-out property <string> app-version: "0.1.0-beta.1";
+
+    // Toast / status banner (real messages & errors only)
+    in-out property <string> status-banner: "";
+    in-out property <bool> status-is-error: false;
+
+    // Model readiness & first-use download progress
+    in-out property <bool> models-ready: false;
+    in-out property <bool> model-setup-active: false;
+    in-out property <string> model-setup-label: "";
+    in-out property <int> model-setup-percent: 0;
+
+    // Active file import / transcription job progress
+    in-out property <bool> import-active: false;
+    in-out property <string> import-filename: "";
+    in-out property <string> import-stage: "";
+    in-out property <int> import-percent: 0;
+
+    // Recording & microphone state
+    in-out property <bool> recording-active: false;
+    in-out property <bool> recording-paused: false;
+    in-out property <bool> recording-finalizing: false;
+    in-out property <int> recording-finalize-percent: 0;
+    in-out property <string> recording-timer: "০০:০০";
+    in-out property <string> recording-title-input: "";
+    in-out property <string> live-draft-text: "";
+    in-out property <string> audio-source-mode: "mic"; // "mic" | "both" | "computer"
+    in-out property <[string]> mic-devices: [];
+    in-out property <string> active-mic-name: "";
+    in-out property <bool> mic-available: true;
+    in-out property <int> mic-test-level: 0;
+    in-out property <bool> mic-picker-open: false;
+    in-out property <[float]> wave-mic-levels: [
+        0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06,
+        0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06,
+        0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06
+    ];
+    in-out property <[float]> wave-comp-levels: [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ];
+
+    // Notes & open transcript state
+    in-out property <[UiTranscriptItem]> transcripts: [];
+    in-out property <int> open-transcript-id: -1;
+    in-out property <string> open-transcript-title: "";
+    in-out property <string> open-transcript-meta: "";
+    in-out property <[UiParagraphItem]> open-paragraphs: [];
+    in-out property <bool> editing-title: false;
+    in-out property <string> title-edit-buffer: "";
+    in-out property <int> editing-para-id: -1;
+    in-out property <string> editing-para-buffer: "";
+
+    // Audio playback state in transcript view
+    in-out property <bool> has-audio: false;
+    in-out property <bool> playback-playing: false;
+    in-out property <string> playback-pos-label: "০০:০০";
+    in-out property <string> playback-dur-label: "০০:০০";
+    in-out property <int> playback-percent: 0;
+    in-out property <string> playback-speed-label: "1×";
+
+    // Languages & My Words state
+    in-out property <[UiLanguageItem]> languages: [];
+    in-out property <string> lang-search-query: "";
+    in-out property <[string]> my-words: [];
+    in-out property <[UiReplacementItem]> replacements: [];
+    in-out property <string> new-word-input: "";
+    in-out property <string> new-rep-heard: "";
+    in-out property <string> new-rep-write: "";
+
+    // Settings state
+    in-out property <string> hotkey-setting: "Ctrl+Alt+Space";
+    in-out property <string> hotkey-label: "Ctrl Alt Space";
+    in-out property <string> hotkey-status: "";
+    in-out property <bool> capturing-hotkey: false;
+    in-out property <int> silence-stop-secs: 8;
+    in-out property <bool> keep-dictated: false;
+    in-out property <bool> keep-audio: true;
+    in-out property <bool> autostart: false;
+    in-out property <string> search-query: "";
+    in-out property <int> search-focus-seq: 0;
+    in-out property <string> update-status: "";
+    in-out property <bool> update-checking: false;
+
+    // Callbacks wired to Rust backend
+    callback switch-tab(string);
+    callback set-ui-lang(string);
+    callback set-speech-mode(string);
+    callback set-theme-dark(bool);
+    callback finish-onboarding();
+    callback ensure-models-clicked();
+    callback dismiss-banner();
+
+    callback start-recording(string, string); // (title, audio_source_mode)
+    callback toggle-pause-recording();
+    callback stop-recording();
+    callback discard-recording();
+    callback set-audio-source-mode(string);
+    callback select-mic(string);
+    callback refresh-mics();
+    callback open-mic-settings();
+
+    callback import-file-clicked();
+    callback open-transcript(int);
+    callback delete-transcript(int);
+    callback rename-transcript(int, string);
+    callback save-paragraph-edit(int, string);
+    callback export-transcript(string); // "copy" | "txt" | "docx" | "srt"
+
+    callback playback-toggle();
+    callback playback-skip(int);
+    callback playback-cycle-speed();
+
+    callback search-changed(string);
+    callback lang-search-changed(string);
+    callback download-language(string);
+    callback remove-language(string);
+
+    callback add-my-word(string);
+    callback remove-my-word(string);
+    callback add-replacement(string, string);
+    callback remove-replacement(int);
+
+    callback set-hotkey(string);
+    callback capture-hotkey-pressed(bool, bool, bool, string);
+    callback set-silence-secs(int);
+    callback toggle-keep-audio(bool);
+    callback toggle-keep-dictated(bool);
+    callback toggle-autostart(bool);
+    callback check-updates-clicked();
+    callback open-releases-clicked();
+    callback trigger-voice-typing();
+
+    changed dark-mode => { Theme.dark = root.dark-mode; }
+
+    // Global in-app keyboard shortcuts + custom shortcut capture
+    root-keys := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if root.capturing-hotkey {
+                if event.text == Key.Escape {
+                    root.capturing-hotkey = false;
+                    return EventResult.accept;
+                }
+                root.capture-hotkey-pressed(
+                    event.modifiers.control,
+                    event.modifiers.alt,
+                    event.modifiers.shift,
+                    event.text
+                );
+                return EventResult.accept;
+            }
+            if root.active-tab == "onboarding" {
+                return EventResult.reject;
+            }
+            if event.modifiers.control {
+                if event.text == "r" || event.text == "R" {
+                    if root.active-tab == "record" {
+                        if root.recording-active {
+                            root.stop-recording();
+                        } else {
+                            root.start-recording(root.recording-title-input, root.audio-source-mode);
+                        }
+                    } else {
+                        root.active-tab = "record";
+                        root.switch-tab("record");
+                    }
+                    return EventResult.accept;
+                }
+                if event.text == "f" || event.text == "F" {
+                    if root.active-tab != "notes" {
+                        root.active-tab = "notes";
+                        root.switch-tab("notes");
+                    }
+                    root.search-focus-seq += 1;
+                    return EventResult.accept;
+                }
+                if event.text == "o" || event.text == "O" || event.text == "i" || event.text == "I" {
+                    root.import-file-clicked();
+                    return EventResult.accept;
+                }
+                if event.text == "1" {
+                    root.active-tab = "notes";
+                    root.switch-tab("notes");
+                    return EventResult.accept;
+                }
+                if event.text == "2" {
+                    root.active-tab = "languages";
+                    root.switch-tab("languages");
+                    return EventResult.accept;
+                }
+                if event.text == "3" {
+                    root.active-tab = "words";
+                    root.switch-tab("words");
+                    return EventResult.accept;
+                }
+                if event.text == "4" {
+                    root.active-tab = "settings";
+                    root.switch-tab("settings");
+                    return EventResult.accept;
+                }
+            }
+            if event.text == Key.Escape {
+                if root.search-query != "" {
+                    root.search-query = "";
+                    root.search-changed("");
+                    return EventResult.accept;
+                }
+                if root.active-tab == "transcript" || (root.active-tab == "record" && !root.recording-active) {
+                    root.active-tab = "notes";
+                    root.switch-tab("notes");
+                    return EventResult.accept;
+                }
+            }
+            return EventResult.reject;
+        }
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // ==================== TOP NAVIGATION BAR ====================
+        if active-tab != "onboarding" : Rectangle {
+            height: 58px;
+            background: Theme.surface;
+
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 12px;
+                alignment: space-between;
+
+                // Left: brand mark + tabs
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+
+                    Rectangle {
+                        width: 44px;
+                        height: 54px;
+                        Image {
+                            source: root.dark-mode
+                                ? @image-url("../assets/generated/mark-white.svg")
+                                : @image-url("../assets/generated/mark-green.svg");
+                            width: 36px;
+                            height: 22px;
+                            x: 0px;
+                            y: (parent.height - self.height) / 2;
+                            image-fit: contain;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.active-tab = "notes"; root.switch-tab("notes"); }
+                        }
+                    }
+
+                    NavItem {
+                        label: root.is-bangla ? "খাতা" : "Notes";
+                        active: root.active-tab == "notes" || root.active-tab == "transcript" || root.active-tab == "record";
+                        clicked => { root.active-tab = "notes"; root.switch-tab("notes"); }
+                    }
+                    NavItem {
+                        label: root.is-bangla ? "ভাষা" : "Languages";
+                        active: root.active-tab == "languages";
+                        clicked => { root.active-tab = "languages"; root.switch-tab("languages"); }
+                    }
+                    NavItem {
+                        label: root.is-bangla ? "আমার শব্দ" : "My words";
+                        active: root.active-tab == "words";
+                        clicked => { root.active-tab = "words"; root.switch-tab("words"); }
+                    }
+                    NavItem {
+                        label: root.is-bangla ? "সেটিংস" : "Settings";
+                        active: root.active-tab == "settings";
+                        clicked => { root.active-tab = "settings"; root.switch-tab("settings"); }
+                    }
+                }
+
+                // Right: cleanly vertically centered recording pill OR search box
+                VerticalLayout {
+                    alignment: center;
+
+                    if root.recording-active : HorizontalLayout {
+                        spacing: 10px;
+                        alignment: end;
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 9px;
+                                height: 9px;
+                                border-radius: 4.5px;
+                                background: root.recording-paused ? Theme.gold : Theme.red;
+                            }
+                        }
+                        Text {
+                            text: root.recording-timer;
+                            font-family: Theme.font-display;
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: Theme.red;
+                            vertical-alignment: center;
+                        }
+                        if root.active-tab != "record" : PillButton {
+                            label: root.is-bangla ? "দেখো" : "View";
+                            variant: "subtle";
+                            compact: true;
+                            clicked => { root.active-tab = "record"; root.switch-tab("record"); }
+                        }
+                        PillButton {
+                            label: root.is-bangla ? "শেষ করো" : "Stop";
+                            variant: "danger";
+                            compact: true;
+                            clicked => { root.stop-recording(); }
+                        }
+                    }
+
+                    if !root.recording-active : HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+
+                        TextField {
+                            width: 220px;
+                            field-height: 34px;
+                            focus-seq: root.search-focus-seq;
+                            placeholder: root.is-bangla ? "নোট খুঁজো..." : "Search notes...";
+                            show-clear: true;
+                            text <=> root.search-query;
+                            edited(q) => {
+                                if root.active-tab != "notes" && q != "" {
+                                    root.active-tab = "notes";
+                                }
+                                root.search-changed(q);
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            KeyCap { keys: "Ctrl F"; }
+                        }
+                    }
+                }
+            }
+
+            // Bottom hairline (turns red while mic is live)
+            Rectangle {
+                x: 0px;
+                y: parent.height - (root.recording-active ? 2.5px : 1px);
+                width: parent.width;
+                height: root.recording-active ? 2.5px : 1px;
+                background: root.recording-active ? Theme.red : Theme.line;
+            }
+        }
+
+        // ==================== TOAST / STATUS BANNER ====================
+        if root.status-banner != "" && root.active-tab != "onboarding" : Rectangle {
+            height: 40px;
+            background: root.status-is-error ? Theme.red-tint : Theme.tint;
+            HorizontalLayout {
+                padding-left: 28px;
+                padding-right: 16px;
+                alignment: space-between;
+                Text {
+                    text: root.status-banner;
+                    font-family: Theme.font-body;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: root.status-is-error ? Theme.red : Theme.green;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    PillButton {
+                        label: "×";
+                        variant: "ghost";
+                        compact: true;
+                        clicked => { root.dismiss-banner(); }
+                    }
+                }
+            }
+        }
+
+        // ==================== PAGE: ONBOARDING (F1 + LANGUAGE PICKER) ====================
+        if active-tab == "onboarding" : Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg;
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 20px;
+                padding: 40px;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: root.dark-mode
+                            ? @image-url("../assets/generated/mark-white.svg")
+                            : @image-url("../assets/generated/mark-green.svg");
+                        width: 210px;
+                        height: 126px;
+                        image-fit: contain;
+                    }
+                }
+
+                Text {
+                    text: root.is-bangla ? "তুমি বলো, শুনো লিখবে।" : "You speak. Shuno writes.";
+                    font-family: Theme.font-display;
+                    font-size: 28px;
+                    font-weight: 700;
+                    color: Theme.ink;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.is-bangla
+                        ? "অফলাইন বাংলা ও ইংরেজি ভয়েস-টু-টেক্সট। কোনো অ্যাকাউন্ট নেই, কোনো তথ্য বাইরে যায় না।"
+                        : "Offline Bangla and English voice-to-text. No account, nothing leaves your computer.";
+                    font-family: Theme.font-body;
+                    font-size: 15px;
+                    color: Theme.soft;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                // First-start language selector
+                VerticalLayout {
+                    spacing: 10px;
+                    padding-top: 8px;
+
+                    Text {
+                        text: root.is-bangla ? "অ্যাপের ভাষা বেছে নাও / Choose app language" : "Choose app language / অ্যাপের ভাষা বেছে নাও";
+                        font-family: Theme.font-body;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.soft;
+                        horizontal-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 12px;
+
+                        Rectangle {
+                            width: 170px;
+                            height: 64px;
+                            border-radius: 12px;
+                            background: root.is-bangla ? Theme.tint : Theme.surface;
+                            border-width: root.is-bangla ? 2px : 1px;
+                            border-color: root.is-bangla ? Theme.green : Theme.line;
+
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: "বাংলা";
+                                    font-family: Theme.font-display;
+                                    font-size: 21px;
+                                    font-weight: 700;
+                                    color: root.is-bangla ? Theme.green : Theme.ink;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: "Bangla";
+                                    font-family: Theme.font-body;
+                                    font-size: 12px;
+                                    color: Theme.soft;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.is-bangla = true;
+                                    root.speech-mode = "bn";
+                                    root.set-ui-lang("bn");
+                                    root.set-speech-mode("bn");
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 170px;
+                            height: 64px;
+                            border-radius: 12px;
+                            background: !root.is-bangla ? Theme.tint : Theme.surface;
+                            border-width: !root.is-bangla ? 2px : 1px;
+                            border-color: !root.is-bangla ? Theme.green : Theme.line;
+
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: "English";
+                                    font-family: Theme.font-display;
+                                    font-size: 21px;
+                                    font-weight: 700;
+                                    color: !root.is-bangla ? Theme.green : Theme.ink;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: "ইংরেজি";
+                                    font-family: Theme.font-body;
+                                    font-size: 12px;
+                                    color: Theme.soft;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.is-bangla = false;
+                                    root.speech-mode = "en";
+                                    root.set-ui-lang("en");
+                                    root.set-speech-mode("en");
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.is-bangla
+                        ? "প্রথম ব্যবহারে অফলাইন স্পিচ মডেল (~৪০ MB) একবার ডাউনলোড হবে, তারপর ইন্টারনেট ছাড়াই চলবে।"
+                        : "The offline speech model (~40 MB) downloads once on first use, then works completely offline.";
+                    font-family: Theme.font-body;
+                    font-size: 13px;
+                    color: Theme.soft;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    padding-top: 6px;
+                    PillButton {
+                        label: root.is-bangla ? "শুরু করি →" : "Get started →";
+                        variant: "primary";
+                        clicked => { root.finish-onboarding(); }
+                    }
+                }
+            }
+        }
+
+        // ==================== PAGE: NOTES (H1 / H2) ====================
+        if active-tab == "notes" : ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+
+            HorizontalLayout {
+                alignment: center;
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 28px;
+                padding-bottom: 48px;
+
+                VerticalLayout {
+                    max-width: 920px;
+                    horizontal-stretch: 1;
+                    spacing: 22px;
+
+                    // First-use model readiness / live download card
+                    if !root.models-ready || root.model-setup-active : Rectangle {
+                        border-radius: 12px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.green;
+
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text {
+                                        text: root.model-setup-active
+                                            ? root.model-setup-label
+                                            : (root.is-bangla
+                                                ? "অফলাইন ভয়েস মডেল প্রস্তুত নয়"
+                                                : "Offline speech model not downloaded yet");
+                                        font-family: Theme.font-body;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        color: Theme.ink;
+                                    }
+                                    Text {
+                                        text: root.model-setup-active
+                                            ? (root.is-bangla ? "ডাউনলোড শেষ হলে ইন্টারনেট ছাড়াই চলবে।" : "Once finished, Shuno works completely offline.")
+                                            : (root.is-bangla ? "রেকর্ড বা ফাইল লেখার জন্য একবার ডাউনলোড করতে হবে (~৪০ MB)।" : "Download once (~40 MB) to record or transcribe files offline.");
+                                        font-family: Theme.font-body;
+                                        font-size: 13px;
+                                        color: Theme.soft;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    if !root.model-setup-active : PillButton {
+                                        label: root.is-bangla ? "এখনই নামাও" : "Download now";
+                                        variant: "primary";
+                                        compact: true;
+                                        clicked => { root.ensure-models-clicked(); }
+                                    }
+                                    if root.model-setup-active : Text {
+                                        text: root.model-setup-percent + "%";
+                                        font-family: Theme.font-display;
+                                        font-size: 16px;
+                                        font-weight: 700;
+                                        color: Theme.green;
+                                    }
+                                }
+                            }
+
+                            if root.model-setup-active : ProgressBar {
+                                percent: root.model-setup-percent;
+                            }
+                        }
+                    }
+
+                    // Primary actions strip
+                    HorizontalLayout {
+                        spacing: 16px;
+
+                        // Action 1: Record (mic & meeting audio)
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 102px;
+                            border-radius: 12px;
+                            background: rec-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                            border-width: 1px;
+                            border-color: rec-ta.has-hover ? Theme.green : Theme.line;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: 3px;
+                                background: Theme.green;
+                            }
+
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 6px;
+                                alignment: center;
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: root.is-bangla ? "রেকর্ড করো" : "Record";
+                                        font-family: Theme.font-display;
+                                        font-size: 22px;
+                                        font-weight: 700;
+                                        color: Theme.green;
+                                    }
+                                    KeyCap { keys: "Ctrl R"; }
+                                }
+                                Text {
+                                    text: root.is-bangla ? "মাইক বা মিটিং অডিও সরাসরি লিখো" : "Record mic or meeting audio live";
+                                    font-family: Theme.font-body;
+                                    font-size: 13px;
+                                    color: Theme.soft;
+                                }
+                            }
+                            rec-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.active-tab = "record"; root.switch-tab("record"); }
+                            }
+                        }
+
+                        // Action 2: Bring a file
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 102px;
+                            border-radius: 12px;
+                            background: imp-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                            border-width: 1px;
+                            border-color: imp-ta.has-hover ? Theme.green : Theme.line;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: 3px;
+                                background: Theme.green;
+                            }
+
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 6px;
+                                alignment: center;
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: root.is-bangla ? "ফাইল আনো" : "Bring a file";
+                                        font-family: Theme.font-display;
+                                        font-size: 22px;
+                                        font-weight: 700;
+                                        color: Theme.green;
+                                    }
+                                    KeyCap { keys: "Ctrl O"; }
+                                }
+                                Text {
+                                    text: "MP3, WAV, M4A, MP4, FLAC, OGG";
+                                    font-family: Theme.font-body;
+                                    font-size: 13px;
+                                    color: Theme.soft;
+                                }
+                            }
+                            imp-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.import-file-clicked(); }
+                            }
+                        }
+
+                        // Action 3: Voice typing trigger / shortcut
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 102px;
+                            border-radius: 12px;
+                            background: vt-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                            border-width: 1px;
+                            border-color: vt-ta.has-hover ? Theme.green : Theme.line;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: 3px;
+                                background: Theme.ink;
+                                opacity: 0.35;
+                            }
+
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 6px;
+                                alignment: center;
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: root.is-bangla ? "বলে লেখো" : "Voice typing";
+                                        font-family: Theme.font-display;
+                                        font-size: 22px;
+                                        font-weight: 700;
+                                        color: Theme.ink;
+                                    }
+                                    KeyCap { keys: root.hotkey-label; }
+                                }
+                                Text {
+                                    text: root.is-bangla ? "যেকোনো অ্যাপে কার্সরের জায়গায় লেখো" : "Speak & paste in any app";
+                                    font-family: Theme.font-body;
+                                    font-size: 13px;
+                                    color: Theme.soft;
+                                }
+                            }
+                            vt-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.trigger-voice-typing(); }
+                            }
+                        }
+                    }
+
+                    // Active file import / transcription progress card
+                    if root.import-active : Rectangle {
+                        border-radius: 12px;
+                        background: Theme.surface;
+                        border-width: 1.5px;
+                        border-color: Theme.green;
+
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text {
+                                        text: root.import-filename;
+                                        font-family: Theme.font-display;
+                                        font-size: 18px;
+                                        font-weight: 700;
+                                        color: Theme.ink;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: root.import-stage;
+                                        font-family: Theme.font-body;
+                                        font-size: 13px;
+                                        color: Theme.green;
+                                    }
+                                }
+                                Text {
+                                    text: root.import-percent + "%";
+                                    font-family: Theme.font-display;
+                                    font-size: 20px;
+                                    font-weight: 700;
+                                    color: Theme.green;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            ProgressBar {
+                                percent: root.import-percent;
+                                bar-height: 8px;
+                            }
+                        }
+                    }
+
+                    // Section header for saved notes
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: root.search-query != ""
+                                ? (root.is-bangla ? "খোঁজার ফলাফল" : "Search results")
+                                : (root.is-bangla ? "তোমার খাতা" : "Your notes");
+                            font-family: Theme.font-display;
+                            font-size: 18px;
+                            font-weight: 600;
+                            color: Theme.soft;
+                        }
+                        if root.transcripts.length > 0 : Text {
+                            text: root.transcripts.length + (root.is-bangla ? "টি লেখা" : " items");
+                            font-family: Theme.font-body;
+                            font-size: 13px;
+                            color: Theme.soft;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Empty state (H2)
+                    if root.transcripts.length == 0 && !root.import-active : Rectangle {
+                        height: 156px;
+                        border-radius: 14px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        VerticalLayout {
+                            alignment: center;
+                            padding: 28px;
+                            spacing: 10px;
+                            Text {
+                                text: root.search-query != ""
+                                    ? (root.is-bangla ? "কোনো মিল পাওয়া যায়নি।" : "No matching notes found.")
+                                    : (root.is-bangla
+                                        ? "এখানেই তোমার সব লেখা জমা থাকবে।"
+                                        : "Your transcripts will appear right here.");
+                                font-family: Theme.font-display;
+                                font-size: 20px;
+                                font-weight: 600;
+                                color: Theme.ink;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: root.is-bangla
+                                    ? "উপর থেকে 'রেকর্ড করো' বা 'ফাইল আনো' চাপো, অথবা যেকোনো অ্যাপে " + root.hotkey-label + " চেপে কথা বলো।"
+                                    : "Click Record or Bring a file above, or press " + root.hotkey-label + " in any app and speak.";
+                                font-family: Theme.font-body;
+                                font-size: 14px;
+                                color: Theme.soft;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // Saved transcript list
+                    for item in root.transcripts : Rectangle {
+                        min-height: 92px;
+                        border-radius: 12px;
+                        background: row-ta.has-hover ? Theme.surface-hover : Theme.surface;
+                        border-width: 1px;
+                        border-color: row-ta.has-hover ? Theme.green : Theme.line;
+
+                        row-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-transcript(item.id); }
+                        }
+
+                        HorizontalLayout {
+                            padding: 16px;
+                            spacing: 16px;
+
+                            VerticalLayout {
+                                alignment: start;
+                                Rectangle {
+                                    width: 68px;
+                                    height: 28px;
+                                    border-radius: 6px;
+                                    background: Theme.tint;
+                                    Text {
+                                        text: item.day-group;
+                                        font-family: Theme.font-body;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: Theme.green;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                Text {
+                                    text: item.title;
+                                    font-family: Theme.font-display;
+                                    font-size: 19px;
+                                    font-weight: 700;
+                                    color: Theme.ink;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: item.preview == ""
+                                        ? (root.is-bangla ? "(খালি লেখা)" : "(Empty transcript)")
+                                        : item.preview;
+                                    font-family: Theme.font-body;
+                                    font-size: 14px;
+                                    color: Theme.soft;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: item.meta;
+                                    font-family: Theme.font-body;
+                                    font-size: 12px;
+                                    color: Theme.soft;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    PillButton {
+                                        label: root.is-bangla ? "খোলো" : "Open";
+                                        variant: "outline";
+                                        compact: true;
+                                        clicked => { root.open-transcript(item.id); }
+                                    }
+                                    PillButton {
+                                        label: root.is-bangla ? "মুছো" : "Delete";
+                                        variant: "ghost";
+                                        compact: true;
+                                        clicked => { root.delete-transcript(item.id); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== PAGE: RECORD (R1 / R2) ====================
+        if active-tab == "record" : ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+
+            HorizontalLayout {
+                alignment: center;
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 24px;
+                padding-bottom: 48px;
+
+                VerticalLayout {
+                    max-width: 780px;
+                    horizontal-stretch: 1;
+                    spacing: 16px;
+
+                    // Header row: status + large ticking timer
+                    HorizontalLayout {
+                        alignment: space-between;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: root.recording-finalizing
+                                    ? (root.is-bangla ? "লেখা চূড়ান্ত হচ্ছে..." : "Finalizing transcript...")
+                                    : root.recording-active
+                                    ? (root.recording-paused
+                                        ? (root.is-bangla ? "বিরতি" : "Paused")
+                                        : (root.is-bangla ? "রেকর্ড চলছে" : "Recording"))
+                                    : (root.is-bangla ? "নতুন রেকর্ড" : "New recording");
+                                font-family: Theme.font-display;
+                                font-size: 28px;
+                                font-weight: 700;
+                                color: root.recording-active ? Theme.red : Theme.ink;
+                            }
+                            Text {
+                                text: root.audio-source-mode == "computer"
+                                    ? (root.is-bangla ? "শুধু কম্পিউটার / মিটিং অডিও রেকর্ড হবে" : "Recording computer / meeting audio only")
+                                    : root.audio-source-mode == "both"
+                                    ? ((root.is-bangla ? "মাইক + মিটিং অডিও: " : "Mic + Meeting audio: ") + root.active-mic-name)
+                                    : ((root.is-bangla ? "মাইক্রোফোন: " : "Microphone: ") + root.active-mic-name);
+                                font-family: Theme.font-body;
+                                font-size: 13px;
+                                color: Theme.soft;
+                            }
+                        }
+                        Text {
+                            text: root.recording-timer;
+                            font-family: Theme.font-display;
+                            font-size: 40px;
+                            font-weight: 700;
+                            color: root.recording-active ? Theme.red : Theme.soft;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Audio source 3-way selector + In-app Microphone Picker (before starting)
+                    if !root.recording-active && !root.recording-finalizing : Rectangle {
+                        border-radius: 12px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 14px;
+
+                            // 1. Audio Source Mode: My Mic | Mic + Meeting | Computer Only
+                            VerticalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.is-bangla ? "কোন অডিও রেকর্ড করবে?" : "Audio source";
+                                    font-family: Theme.font-body;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: Theme.soft;
+                                }
+                                Rectangle {
+                                    height: 40px;
+                                    border-radius: 20px;
+                                    background: Theme.tint;
+                                    HorizontalLayout {
+                                        padding: 4px;
+                                        spacing: 4px;
+                                        SegmentedOption {
+                                            horizontal-stretch: 1;
+                                            label: root.is-bangla ? "শুধু আমার মাইক" : "My mic only";
+                                            active: root.audio-source-mode == "mic";
+                                            clicked => { root.audio-source-mode = "mic"; root.set-audio-source-mode("mic"); }
+                                        }
+                                        SegmentedOption {
+                                            horizontal-stretch: 1;
+                                            label: root.is-bangla ? "মাইক + মিটিং অডিও" : "Mic + Meeting audio";
+                                            active: root.audio-source-mode == "both";
+                                            clicked => { root.audio-source-mode = "both"; root.set-audio-source-mode("both"); }
+                                        }
+                                        SegmentedOption {
+                                            horizontal-stretch: 1;
+                                            label: root.is-bangla ? "শুধু কম্পিউটার অডিও" : "Computer audio only";
+                                            active: root.audio-source-mode == "computer";
+                                            clicked => { root.audio-source-mode = "computer"; root.set-audio-source-mode("computer"); }
+                                        }
+                                    }
+                                }
+                                if root.audio-source-mode == "both" : Text {
+                                    text: root.is-bangla
+                                        ? "তোমার কথা ('তুমি') আর কলের ওপাশের কথা ('ওপাশ') একসাথে আলাদা ট্র্যাকে রেকর্ড হবে। হেডফোন ব্যবহার করলে সবচেয়ে পরিষ্কার হয়।"
+                                        : "Captures both your voice ('You') and call/meeting audio ('Other side') simultaneously. Headphones give the cleanest result.";
+                                    font-family: Theme.font-body;
+                                    font-size: 12px;
+                                    color: Theme.soft;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            // 2. In-app Microphone Selector + Live Test Level Bar
+                            if root.audio-source-mode != "computer" : VerticalLayout {
+                                spacing: 8px;
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 4px;
+                                        Text {
+                                            text: root.is-bangla ? "মাইক্রোফোন বাছাই ও পরীক্ষা" : "Select & test microphone";
+                                            font-family: Theme.font-body;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            color: Theme.soft;
+                                        }
+                                        Text {
+                                            text: root.mic-available
+                                                ? root.active-mic-name
+                                                : (root.is-bangla ? "কোনো মাইক্রোফোন পাওয়া যায়নি" : "No microphone found");
+                                            font-family: Theme.font-body;
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                            color: root.mic-available ? Theme.ink : Theme.red;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            PillButton {
+                                                label: root.mic-picker-open
+                                                    ? (root.is-bangla ? "বন্ধ করো" : "Hide list")
+                                                    : (root.is-bangla ? "মাইক বদলাও" : "Change mic");
+                                                variant: "outline";
+                                                compact: true;
+                                                clicked => {
+                                                    root.refresh-mics();
+                                                    root.mic-picker-open = !root.mic-picker-open;
+                                                }
+                                            }
+                                            PillButton {
+                                                label: "↻";
+                                                variant: "subtle";
+                                                compact: true;
+                                                clicked => { root.refresh-mics(); }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Live mic test level bar (moves immediately when you speak!)
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text {
+                                        text: root.is-bangla ? "শব্দের মাত্রা:" : "Mic level:";
+                                        font-family: Theme.font-body;
+                                        font-size: 12px;
+                                        color: Theme.soft;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        ProgressBar {
+                                            percent: root.mic-test-level;
+                                            bar-height: 7px;
+                                            fill-color: Theme.green;
+                                        }
+                                    }
+                                }
+
+                                // Clickable list of all detected input microphones
+                                if root.mic-picker-open : Rectangle {
+                                    border-radius: 10px;
+                                    background: Theme.bg;
+                                    border-width: 1px;
+                                    border-color: Theme.line;
+
+                                    VerticalLayout {
+                                        padding: 6px;
+                                        spacing: 4px;
+                                        for dev in root.mic-devices : Rectangle {
+                                            height: 36px;
+                                            border-radius: 8px;
+                                            background: dev == root.active-mic-name
+                                                ? Theme.tint
+                                                : (mic-ta.has-hover ? Theme.surface-hover : transparent);
+                                            HorizontalLayout {
+                                                padding-left: 12px;
+                                                padding-right: 12px;
+                                                alignment: space-between;
+                                                Text {
+                                                    text: dev;
+                                                    font-family: Theme.font-body;
+                                                    font-size: 13px;
+                                                    font-weight: dev == root.active-mic-name ? 600 : 400;
+                                                    color: dev == root.active-mic-name ? Theme.green : Theme.ink;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                    horizontal-stretch: 1;
+                                                }
+                                                if dev == root.active-mic-name : Text {
+                                                    text: "✓";
+                                                    font-size: 14px;
+                                                    font-weight: 700;
+                                                    color: Theme.green;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            mic-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.select-mic(dev);
+                                                    root.mic-picker-open = false;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Optional title + speech mode selector (before starting)
+                    if !root.recording-active && !root.recording-finalizing : HorizontalLayout {
+                        spacing: 12px;
+                        TextField {
+                            horizontal-stretch: 1;
+                            placeholder: root.is-bangla ? "নাম দাও (না দিলেও চলবে)" : "Title (optional)";
+                            text <=> root.recording-title-input;
+                        }
+                        Rectangle {
+                            height: 40px;
+                            border-radius: 20px;
+                            background: Theme.tint;
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 2px;
+                                SegmentedOption {
+                                    label: root.is-bangla ? "বাংলা" : "Bangla";
+                                    active: root.speech-mode == "bn";
+                                    clicked => { root.speech-mode = "bn"; root.set-speech-mode("bn"); }
+                                }
+                                SegmentedOption {
+                                    label: root.is-bangla ? "স্মার্ট" : "Smart";
+                                    active: root.speech-mode == "smart";
+                                    clicked => { root.speech-mode = "smart"; root.set-speech-mode("smart"); }
+                                }
+                                SegmentedOption {
+                                    label: "English";
+                                    active: root.speech-mode == "en";
+                                    clicked => { root.speech-mode = "en"; root.set-speech-mode("en"); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Live Waveform Card
+                    Rectangle {
+                        height: 110px;
+                        border-radius: 12px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: root.recording-active ? Theme.red : Theme.line;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            WaveVisualizer {
+                                mic-levels: root.wave-mic-levels;
+                                comp-levels: root.wave-comp-levels;
+                                duo-mode: root.audio-source-mode == "both";
+                                bar-color: root.recording-active ? Theme.red : Theme.green;
+                            }
+                        }
+                    }
+
+                    // Finalizing progress bar
+                    if root.recording-finalizing : Rectangle {
+                        border-radius: 12px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.green;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: root.is-bangla ? "অডিও থেকে নিখুঁত লেখা তৈরি হচ্ছে..." : "Generating final transcript...";
+                                    font-family: Theme.font-body;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: Theme.ink;
+                                }
+                                Text {
+                                    text: root.recording-finalize-percent + "%";
+                                    font-family: Theme.font-display;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    color: Theme.green;
+                                }
+                            }
+                            ProgressBar { percent: root.recording-finalize-percent; bar-height: 8px; }
+                        }
+                    }
+
+                    // Live draft text box
+                    Rectangle {
+                        min-height: 156px;
+                        border-radius: 12px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: root.recording-active ? Theme.red : Theme.line;
+                        VerticalLayout {
+                            padding: 18px;
+                            Text {
+                                text: root.live-draft-text == ""
+                                    ? (root.recording-active
+                                        ? (root.is-bangla ? "শুনছি... কথা বলো, এখানে খসড়া দেখা যাবে।" : "Listening... speak and live draft will appear here.")
+                                        : (root.is-bangla ? "শুরু করো চাপলে এখানে সরাসরি খসড়া দেখা যাবে।" : "Press Start to begin recording and see live text here."))
+                                    : root.live-draft-text;
+                                font-family: Theme.font-body;
+                                font-size: 17px;
+                                color: root.live-draft-text == "" ? Theme.soft : Theme.ink;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // Action buttons
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+
+                        if !root.recording-active && !root.recording-finalizing : PillButton {
+                            label: root.is-bangla ? "● শুরু করো" : "● Start recording";
+                            variant: "danger";
+                            enabled: root.mic-available || root.audio-source-mode == "computer";
+                            clicked => { root.start-recording(root.recording-title-input, root.audio-source-mode); }
+                        }
+                        if root.recording-active : PillButton {
+                            label: root.is-bangla ? "■ শেষ করো ও সেভ" : "■ Stop & Save";
+                            variant: "danger";
+                            clicked => { root.stop-recording(); }
+                        }
+                        if root.recording-active : PillButton {
+                            label: root.recording-paused
+                                ? (root.is-bangla ? "চালিয়ে যাও" : "Resume")
+                                : (root.is-bangla ? "থামাও" : "Pause");
+                            variant: "outline";
+                            clicked => { root.toggle-pause-recording(); }
+                        }
+                        if root.recording-active : PillButton {
+                            label: root.is-bangla ? "বাতিল" : "Discard";
+                            variant: "ghost";
+                            clicked => { root.discard-recording(); }
+                        }
+                        if !root.recording-active && !root.recording-finalizing : PillButton {
+                            label: root.is-bangla ? "পেছনে" : "Back";
+                            variant: "subtle";
+                            clicked => { root.active-tab = "notes"; root.switch-tab("notes"); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== PAGE: TRANSCRIPT (T1 / T2) ====================
+        if active-tab == "transcript" : ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+
+            HorizontalLayout {
+                alignment: center;
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 22px;
+                padding-bottom: 48px;
+
+                VerticalLayout {
+                    max-width: 880px;
+                    horizontal-stretch: 1;
+                    spacing: 16px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            horizontal-stretch: 1;
+
+                            VerticalLayout {
+                                alignment: center;
+                                PillButton {
+                                    label: root.is-bangla ? "← খাতা" : "← Notes";
+                                    variant: "subtle";
+                                    compact: true;
+                                    clicked => { root.active-tab = "notes"; root.switch-tab("notes"); }
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+
+                                if !root.editing-title : HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.open-transcript-title;
+                                        font-family: Theme.font-display;
+                                        font-size: 23px;
+                                        font-weight: 700;
+                                        color: Theme.ink;
+                                        overflow: elide;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        PillButton {
+                                            label: root.is-bangla ? "নাম বদলাও" : "Rename";
+                                            variant: "ghost";
+                                            compact: true;
+                                            clicked => {
+                                                root.title-edit-buffer = root.open-transcript-title;
+                                                root.editing-title = true;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if root.editing-title : HorizontalLayout {
+                                    spacing: 8px;
+                                    TextField {
+                                        horizontal-stretch: 1;
+                                        field-height: 36px;
+                                        text <=> root.title-edit-buffer;
+                                        accepted(t) => {
+                                            root.rename-transcript(root.open-transcript-id, t);
+                                            root.editing-title = false;
+                                        }
+                                    }
+                                    PillButton {
+                                        label: root.is-bangla ? "সেভ" : "Save";
+                                        variant: "primary";
+                                        compact: true;
+                                        clicked => {
+                                            root.rename-transcript(root.open-transcript-id, root.title-edit-buffer);
+                                            root.editing-title = false;
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: root.open-transcript-meta;
+                                    font-family: Theme.font-body;
+                                    font-size: 13px;
+                                    color: Theme.soft;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                PillButton { label: root.is-bangla ? "কপি" : "Copy"; variant: "primary"; compact: true; clicked => { root.export-transcript("copy"); } }
+                                PillButton { label: "TXT"; variant: "outline"; compact: true; clicked => { root.export-transcript("txt"); } }
+                                PillButton { label: "DOCX"; variant: "outline"; compact: true; clicked => { root.export-transcript("docx"); } }
+                                PillButton { label: "SRT"; variant: "outline"; compact: true; clicked => { root.export-transcript("srt"); } }
+                                PillButton {
+                                    label: root.is-bangla ? "মুছো" : "Delete";
+                                    variant: "ghost";
+                                    compact: true;
+                                    clicked => { root.delete-transcript(root.open-transcript-id); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Audio player bar
+                    if root.has-audio : Rectangle {
+                        border-radius: 12px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+                            ProgressBar {
+                                percent: root.playback-percent;
+                                bar-height: 6px;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: space-between;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    PillButton {
+                                        label: root.playback-playing
+                                            ? (root.is-bangla ? "❚❚ থামাও" : "❚❚ Pause")
+                                            : (root.is-bangla ? "▶ শোনো" : "▶ Play");
+                                        variant: "primary";
+                                        compact: true;
+                                        clicked => { root.playback-toggle(); }
+                                    }
+                                    PillButton { label: "-5s"; variant: "subtle"; compact: true; clicked => { root.playback-skip(-5); } }
+                                    PillButton { label: "+5s"; variant: "subtle"; compact: true; clicked => { root.playback-skip(5); } }
+                                    PillButton { label: root.playback-speed-label; variant: "outline"; compact: true; clicked => { root.playback-cycle-speed(); } }
+                                }
+                                Text {
+                                    text: root.playback-pos-label + " / " + root.playback-dur-label;
+                                    font-family: Theme.font-body;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: Theme.soft;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 2px; background: Theme.green; opacity: 0.4; }
+
+                    for p in root.open-paragraphs : Rectangle {
+                        border-radius: 10px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        HorizontalLayout {
+                            padding: 16px;
+                            spacing: 20px;
+
+                            VerticalLayout {
+                                width: 96px;
+                                spacing: 2px;
+                                if p.speaker != "" : Text {
+                                    text: p.speaker;
+                                    font-family: Theme.font-body;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    color: Theme.green;
+                                    horizontal-alignment: right;
+                                }
+                                Text {
+                                    text: p.time-label;
+                                    font-family: Theme.font-body;
+                                    font-size: 12px;
+                                    color: Theme.soft;
+                                    horizontal-alignment: right;
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 8px;
+
+                                if root.editing-para-id != p.id : Text {
+                                    text: p.text;
+                                    font-family: Theme.font-body;
+                                    font-size: 17px;
+                                    color: Theme.ink;
+                                    wrap: word-wrap;
+                                }
+
+                                if root.editing-para-id == p.id : VerticalLayout {
+                                    spacing: 8px;
+                                    TextField {
+                                        text <=> root.editing-para-buffer;
+                                        accepted(t) => {
+                                            root.save-paragraph-edit(p.id, t);
+                                            root.editing-para-id = -1;
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        PillButton {
+                                            label: root.is-bangla ? "সেভ" : "Save";
+                                            variant: "primary";
+                                            compact: true;
+                                            clicked => {
+                                                root.save-paragraph-edit(p.id, root.editing-para-buffer);
+                                                root.editing-para-id = -1;
+                                            }
+                                        }
+                                        PillButton {
+                                            label: root.is-bangla ? "বাতিল" : "Cancel";
+                                            variant: "ghost";
+                                            compact: true;
+                                            clicked => { root.editing-para-id = -1; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.editing-para-id != p.id : VerticalLayout {
+                                alignment: start;
+                                PillButton {
+                                    label: root.is-bangla ? "ঠিক করো" : "Edit";
+                                    variant: "ghost";
+                                    compact: true;
+                                    clicked => {
+                                        root.editing-para-buffer = p.text;
+                                        root.editing-para-id = p.id;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== PAGE: LANGUAGES (L1 — FULL 70+ CATALOG) ====================
+        if active-tab == "languages" : ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+
+            HorizontalLayout {
+                alignment: center;
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 26px;
+                padding-bottom: 48px;
+
+                VerticalLayout {
+                    max-width: 720px;
+                    horizontal-stretch: 1;
+                    spacing: 16px;
+
+                    // Speech mode segmented bar
+                    Rectangle {
+                        height: 40px;
+                        border-radius: 20px;
+                        background: Theme.tint;
+                        HorizontalLayout {
+                            padding: 4px;
+                            spacing: 4px;
+                            SegmentedOption {
+                                horizontal-stretch: 1;
+                                label: root.is-bangla ? "শুধু বাংলা" : "বাংলা only";
+                                active: root.speech-mode == "bn";
+                                clicked => { root.speech-mode = "bn"; root.set-speech-mode("bn"); }
+                            }
+                            SegmentedOption {
+                                horizontal-stretch: 1;
+                                label: root.is-bangla ? "স্মার্ট: বাংলা + English" : "Smart: বাংলা + English";
+                                active: root.speech-mode == "smart";
+                                clicked => { root.speech-mode = "smart"; root.set-speech-mode("smart"); }
+                            }
+                            SegmentedOption {
+                                horizontal-stretch: 1;
+                                label: root.is-bangla ? "শুধু English" : "English only";
+                                active: root.speech-mode == "en";
+                                clicked => { root.speech-mode = "en"; root.set-speech-mode("en"); }
+                            }
+                        }
+                    }
+
+                    // Search languages filter + count
+                    HorizontalLayout {
+                        spacing: 10px;
+                        TextField {
+                            horizontal-stretch: 1;
+                            placeholder: root.is-bangla ? "৭০টি ভাষার মধ্যে খুঁজো..." : "Search 70 offline languages...";
+                            show-clear: true;
+                            text <=> root.lang-search-query;
+                            edited(q) => { root.lang-search-changed(q); }
+                        }
+                        Text {
+                            text: root.languages.length + (root.is-bangla ? "টি ভাষা" : " languages");
+                            font-family: Theme.font-body;
+                            font-size: 13px;
+                            color: Theme.soft;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Full language catalog with inline progress bars
+                    Rectangle {
+                        border-radius: 12px;
+                        background: Theme.surface;
+                        border-width: 1px;
+                        border-color: Theme.line;
+
+                        VerticalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+
+                            for lang[idx] in root.languages : VerticalLayout {
+                                HorizontalLayout {
+                                    min-height: 64px;
+                                    padding-top: 8px;
+                                    padding-bottom: 8px;
+                                    spacing: 16px;
+                                    alignment: space-between;
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 4px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: lang.native-name;
+                                                font-family: Theme.font-body;
+                                                font-size: 15px;
+                                                font-weight: 600;
+                                                color: Theme.ink;
+                                            }
+                                            Text {
+                                                text: lang.subtitle + " · " + lang.size-label;
+                                                font-family: Theme.font-body;
+                                                font-size: 13px;
+                                                color: Theme.soft;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        if lang.downloading : HorizontalLayout {
+                                            spacing: 10px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                ProgressBar { percent: lang.progress-percent; }
+                                            }
+                                            Text {
+                                                text: lang.progress-percent + "%";
+                                                font-family: Theme.font-display;
+                                                font-size: 13px;
+                                                font-weight: 700;
+                                                color: Theme.green;
+                                                width: 40px;
+                                                horizontal-alignment: right;
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            if lang.installed && !lang.downloading : HorizontalLayout {
+                                                spacing: 8px;
+                                                if root.speech-mode == lang.code : Text {
+                                                    text: root.is-bangla ? "চালু ✓" : "Active ✓";
+                                                    font-family: Theme.font-body;
+                                                    font-size: 13px;
+                                                    font-weight: 700;
+                                                    color: Theme.green;
+                                                    vertical-alignment: center;
+                                                }
+                                                if root.speech-mode != lang.code : PillButton {
+                                                    label: root.is-bangla ? "ব্যবহার করো" : "Use";
+                                                    variant: "subtle";
+                                                    compact: true;
+                                                    clicked => { root.speech-mode = lang.code; root.set-speech-mode(lang.code); }
+                                                }
+                                                PillButton {
+                                                    label: root.is-bangla ? "মুছো" : "Remove";
+                                                    variant: "ghost";
+                                                    compact: true;
+                                                    clicked => { root.remove-language(lang.code); }
+                                                }
+                                            }
+                                            if !lang.installed && !lang.downloading : PillButton {
+                                                label: root.is-bangla ? "নামাও" : "Download";
+                                                variant: "outline";
+                                                compact: true;
+                                                clicked => { root.download-language(lang.code); }
+                                            }
+                                            if lang.downloading : Text {
+                                                text: root.is-bangla ? "নামছে..." : "Downloading...";
+                                                font-family: Theme.font-body;
+                                                font-size: 13px;
+                                                font-weight: 600;
+                                                color: Theme.green;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if idx + 1 < root.languages.length : Rectangle {
+                                    height: 1px;
+                                    background: Theme.line;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== PAGE: MY WORDS (W1) ====================
+        if active-tab == "words" : ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+
+            HorizontalLayout {
+                alignment: center;
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 26px;
+                padding-bottom: 48px;
+
+                VerticalLayout {
+                    max-width: 720px;
+                    horizontal-stretch: 1;
+                    spacing: 20px;
+
+                    VerticalLayout {
+                        spacing: 12px;
+
+                        Text {
+                            text: root.is-bangla ? "বিশেষ শব্দ ও নাম" : "Special words & names";
+                            font-family: Theme.font-display;
+                            font-size: 20px;
+                            font-weight: 700;
+                            color: Theme.ink;
+                        }
+                        Text {
+                            text: root.is-bangla
+                                ? "নাম বা বিশেষ শব্দ লিখে রাখো। চিনতে সাহায্য করবে, তবে প্রতিবার ঠিক হবে এমন নয়।"
+                                : "Add names and special words. This helps recognition, though it will not match every time.";
+                            font-family: Theme.font-body;
+                            font-size: 14px;
+                            color: Theme.soft;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            TextField {
+                                horizontal-stretch: 1;
+                                placeholder: root.is-bangla ? "শব্দ লিখে Enter চাপো (যেমন: নীলা, সাভার)" : "Type a word and press Enter";
+                                text <=> root.new-word-input;
+                                accepted(t) => {
+                                    if t != "" {
+                                        root.add-my-word(t);
+                                        root.new-word-input = "";
+                                    }
+                                }
+                            }
+                            PillButton {
+                                label: root.is-bangla ? "যোগ করো" : "Add";
+                                variant: "primary";
+                                enabled: root.new-word-input != "";
+                                clicked => {
+                                    root.add-my-word(root.new-word-input);
+                                    root.new-word-input = "";
+                                }
+                            }
+                        }
+
+                        if root.my-words.length > 0 : Rectangle {
+                            border-radius: 12px;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            VerticalLayout {
+                                padding-left: 16px;
+                                padding-right: 12px;
+                                for w[idx] in root.my-words : VerticalLayout {
+                                    HorizontalLayout {
+                                        height: 44px;
+                                        alignment: space-between;
+                                        Text {
+                                            text: w;
+                                            font-family: Theme.font-body;
+                                            font-size: 15px;
+                                            font-weight: 500;
+                                            color: Theme.ink;
+                                            vertical-alignment: center;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            PillButton {
+                                                label: "×";
+                                                variant: "ghost";
+                                                compact: true;
+                                                clicked => { root.remove-my-word(w); }
+                                            }
+                                        }
+                                    }
+                                    if idx + 1 < root.my-words.length : Rectangle {
+                                        height: 1px;
+                                        background: Theme.line;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.line; }
+
+                    VerticalLayout {
+                        spacing: 12px;
+
+                        Text {
+                            text: root.is-bangla ? "ভুল লিখলে বদলে দাও" : "Fix words it gets wrong";
+                            font-family: Theme.font-display;
+                            font-size: 20px;
+                            font-weight: 700;
+                            color: Theme.ink;
+                        }
+                        Text {
+                            text: root.is-bangla
+                                ? "কোনো শব্দ বারবার ভুল লিখলে এখানে সঠিক রূপ দিয়ে রাখো।"
+                                : "Automatically replace a misheard word with the spelling you want.";
+                            font-family: Theme.font-body;
+                            font-size: 14px;
+                            color: Theme.soft;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            TextField {
+                                horizontal-stretch: 1;
+                                placeholder: root.is-bangla ? "যা ভুল লেখে (যেমন: কটলিন)" : "Heard word (e.g. cotlin)";
+                                text <=> root.new-rep-heard;
+                            }
+                            Text {
+                                text: "→";
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: Theme.soft;
+                                vertical-alignment: center;
+                            }
+                            TextField {
+                                horizontal-stretch: 1;
+                                placeholder: root.is-bangla ? "যা লিখবে (যেমন: Kotlin)" : "Write as (e.g. Kotlin)";
+                                text <=> root.new-rep-write;
+                                accepted(_) => {
+                                    if root.new-rep-heard != "" && root.new-rep-write != "" {
+                                        root.add-replacement(root.new-rep-heard, root.new-rep-write);
+                                        root.new-rep-heard = "";
+                                        root.new-rep-write = "";
+                                    }
+                                }
+                            }
+                            PillButton {
+                                label: root.is-bangla ? "যোগ করো" : "Add";
+                                variant: "outline";
+                                enabled: root.new-rep-heard != "" && root.new-rep-write != "";
+                                clicked => {
+                                    root.add-replacement(root.new-rep-heard, root.new-rep-write);
+                                    root.new-rep-heard = "";
+                                    root.new-rep-write = "";
+                                }
+                            }
+                        }
+
+                        if root.replacements.length > 0 : Rectangle {
+                            border-radius: 12px;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            VerticalLayout {
+                                padding-left: 16px;
+                                padding-right: 12px;
+                                for rep[idx] in root.replacements : VerticalLayout {
+                                    HorizontalLayout {
+                                        height: 46px;
+                                        alignment: space-between;
+                                        HorizontalLayout {
+                                            spacing: 12px;
+                                            Text {
+                                                text: rep.heard;
+                                                font-family: Theme.font-body;
+                                                font-size: 15px;
+                                                color: Theme.soft;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: "→";
+                                                font-size: 15px;
+                                                color: Theme.green;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: rep.write-as;
+                                                font-family: Theme.font-body;
+                                                font-size: 15px;
+                                                font-weight: 600;
+                                                color: Theme.ink;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            PillButton {
+                                                label: "×";
+                                                variant: "ghost";
+                                                compact: true;
+                                                clicked => { root.remove-replacement(rep.id); }
+                                            }
+                                        }
+                                    }
+                                    if idx + 1 < root.replacements.length : Rectangle {
+                                        height: 1px;
+                                        background: Theme.line;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== PAGE: SETTINGS (S1) ====================
+        if active-tab == "settings" : ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+
+            HorizontalLayout {
+                alignment: center;
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 26px;
+                padding-bottom: 48px;
+
+                VerticalLayout {
+                    max-width: 720px;
+                    horizontal-stretch: 1;
+                    spacing: 20px;
+
+                    // Group 1: Voice typing
+                    VerticalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: root.is-bangla ? "বলে লেখা" : "Voice typing";
+                            font-family: Theme.font-display;
+                            font-size: 20px;
+                            font-weight: 700;
+                            color: Theme.ink;
+                        }
+
+                        Rectangle {
+                            border-radius: 12px;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.line;
+
+                            VerticalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+
+                                // Custom Shortcut Capture (no hardcoded preset buttons!)
+                                HorizontalLayout {
+                                    min-height: 68px;
+                                    padding-top: 10px;
+                                    padding-bottom: 10px;
+                                    alignment: space-between;
+                                    spacing: 12px;
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: root.is-bangla ? "ভয়েস টাইপিং শর্টকাট" : "Voice typing shortcut";
+                                            font-family: Theme.font-body;
+                                            font-size: 15px;
+                                            font-weight: 600;
+                                            color: Theme.ink;
+                                        }
+                                        Text {
+                                            text: root.capturing-hotkey
+                                                ? (root.is-bangla ? "পছন্দের কী চাপো (যেমন Ctrl+Alt+Space বা F9)... বাতিলে Esc" : "Press your desired key combo (e.g. Ctrl+Alt+Space or F9)... Esc to cancel")
+                                                : root.hotkey-status != ""
+                                                ? root.hotkey-status
+                                                : (root.is-bangla ? "ধরে রাখলে ছাড়া পর্যন্ত, একবার চাপলে আবার চাপা পর্যন্ত" : "Hold to talk, or tap once to keep listening");
+                                            font-family: Theme.font-body;
+                                            font-size: 12px;
+                                            color: root.capturing-hotkey ? Theme.green : Theme.soft;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                KeyCap {
+                                                    keys: root.capturing-hotkey
+                                                        ? (root.is-bangla ? "কী চাপো..." : "Press keys...")
+                                                        : root.hotkey-label;
+                                                    active: true;
+                                                }
+                                            }
+                                            PillButton {
+                                                label: root.capturing-hotkey
+                                                    ? (root.is-bangla ? "বাতিল" : "Cancel")
+                                                    : (root.is-bangla ? "সেট করো" : "Set shortcut");
+                                                variant: root.capturing-hotkey ? "subtle" : "outline";
+                                                compact: true;
+                                                clicked => { root.capturing-hotkey = !root.capturing-hotkey; }
+                                            }
+                                            if root.hotkey-setting != "Ctrl+Alt+Space" && !root.capturing-hotkey : PillButton {
+                                                label: root.is-bangla ? "ডিফল্ট" : "Reset";
+                                                variant: "ghost";
+                                                compact: true;
+                                                clicked => { root.set-hotkey("Ctrl+Alt+Space"); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                // Silence auto-stop
+                                HorizontalLayout {
+                                    min-height: 60px;
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: root.is-bangla ? "চুপ থাকলে নিজে থামবে" : "Stop when I am silent";
+                                            font-family: Theme.font-body;
+                                            font-size: 15px;
+                                            color: Theme.ink;
+                                        }
+                                        Text {
+                                            text: root.is-bangla ? "শুধু একবার চেপে শুরু করলে" : "Only after a single tap";
+                                            font-family: Theme.font-body;
+                                            font-size: 12px;
+                                            color: Theme.soft;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            height: 38px;
+                                            border-radius: 19px;
+                                            background: Theme.tint;
+                                            HorizontalLayout {
+                                                padding: 3px;
+                                                SegmentedOption {
+                                                    label: root.is-bangla ? "না" : "Off";
+                                                    active: root.silence-stop-secs == 0;
+                                                    clicked => { root.silence-stop-secs = 0; root.set-silence-secs(0); }
+                                                }
+                                                SegmentedOption {
+                                                    label: root.is-bangla ? "৮ সে" : "8 s";
+                                                    active: root.silence-stop-secs == 8;
+                                                    clicked => { root.silence-stop-secs = 8; root.set-silence-secs(8); }
+                                                }
+                                                SegmentedOption {
+                                                    label: root.is-bangla ? "২০ সে" : "20 s";
+                                                    active: root.silence-stop-secs == 20;
+                                                    clicked => { root.silence-stop-secs = 20; root.set-silence-secs(20); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                // Keep dictated snippets
+                                HorizontalLayout {
+                                    min-height: 58px;
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: root.is-bangla ? "বলা লেখা খাতায় রাখো" : "Keep what I dictate";
+                                            font-family: Theme.font-body;
+                                            font-size: 15px;
+                                            color: Theme.ink;
+                                        }
+                                        Text {
+                                            text: root.is-bangla ? "ভয়েস টাইপিংয়ে যা বলবে তা খাতাতেও সেভ থাকবে" : "Also save dictated snippets into Notes";
+                                            font-family: Theme.font-body;
+                                            font-size: 12px;
+                                            color: Theme.soft;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ToggleSwitch {
+                                            checked <=> root.keep-dictated;
+                                            a11y-label: "Keep dictated";
+                                            toggled(v) => { root.toggle-keep-dictated(v); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Group 2: Recording (In-app Microphone Picker + Live Level!)
+                    VerticalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: root.is-bangla ? "রেকর্ড ও মাইক্রোফোন" : "Recording & Microphone";
+                            font-family: Theme.font-display;
+                            font-size: 20px;
+                            font-weight: 700;
+                            color: Theme.ink;
+                        }
+
+                        Rectangle {
+                            border-radius: 12px;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.line;
+
+                            VerticalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+
+                                // Microphone selector with live test level bar
+                                VerticalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 10px;
+
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text {
+                                                text: root.is-bangla ? "ইনপুট মাইক্রোফোন বেছে নাও" : "Input microphone";
+                                                font-family: Theme.font-body;
+                                                font-size: 15px;
+                                                font-weight: 600;
+                                                color: Theme.ink;
+                                            }
+                                            Text {
+                                                text: root.mic-available
+                                                    ? root.active-mic-name
+                                                    : (root.is-bangla ? "পাওয়া যায়নি" : "Not detected");
+                                                font-family: Theme.font-body;
+                                                font-size: 12px;
+                                                color: root.mic-available ? Theme.green : Theme.red;
+                                                overflow: elide;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                PillButton {
+                                                    label: "↻";
+                                                    variant: "subtle";
+                                                    compact: true;
+                                                    clicked => { root.refresh-mics(); }
+                                                }
+                                                PillButton {
+                                                    label: root.is-bangla ? "উইন্ডোজ অনুমতি" : "OS Privacy";
+                                                    variant: "ghost";
+                                                    compact: true;
+                                                    clicked => { root.open-mic-settings(); }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Live level preview
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        Text {
+                                            text: root.is-bangla ? "মাইক টেস্ট:" : "Live level:";
+                                            font-family: Theme.font-body;
+                                            font-size: 12px;
+                                            color: Theme.soft;
+                                            vertical-alignment: center;
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            ProgressBar {
+                                                percent: root.mic-test-level;
+                                                bar-height: 7px;
+                                            }
+                                        }
+                                    }
+
+                                    // Direct clickable list of all microphones right inside Settings
+                                    Rectangle {
+                                        border-radius: 10px;
+                                        background: Theme.bg;
+                                        border-width: 1px;
+                                        border-color: Theme.line;
+
+                                        VerticalLayout {
+                                            padding: 6px;
+                                            spacing: 4px;
+                                            for dev in root.mic-devices : Rectangle {
+                                                height: 36px;
+                                                border-radius: 8px;
+                                                background: dev == root.active-mic-name
+                                                    ? Theme.tint
+                                                    : (s-mic-ta.has-hover ? Theme.surface-hover : transparent);
+                                                HorizontalLayout {
+                                                    padding-left: 12px;
+                                                    padding-right: 12px;
+                                                    alignment: space-between;
+                                                    Text {
+                                                        text: dev;
+                                                        font-family: Theme.font-body;
+                                                        font-size: 13px;
+                                                        font-weight: dev == root.active-mic-name ? 600 : 400;
+                                                        color: dev == root.active-mic-name ? Theme.green : Theme.ink;
+                                                        vertical-alignment: center;
+                                                        overflow: elide;
+                                                        horizontal-stretch: 1;
+                                                    }
+                                                    if dev == root.active-mic-name : Text {
+                                                        text: "✓";
+                                                        font-size: 14px;
+                                                        font-weight: 700;
+                                                        color: Theme.green;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                s-mic-ta := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.select-mic(dev); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                HorizontalLayout {
+                                    min-height: 58px;
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: root.is-bangla ? "লেখার পর অডিও রাখো" : "Keep audio after writing";
+                                            font-family: Theme.font-body;
+                                            font-size: 15px;
+                                            color: Theme.ink;
+                                        }
+                                        Text {
+                                            text: root.is-bangla ? "কম জায়গায় সংরক্ষিত মনো অডিও (~০.৭ MB/মিনিট) পরে শোনার জন্য" : "Compact mono audio (~0.7 MB/min) saved for playback";
+                                            font-family: Theme.font-body;
+                                            font-size: 12px;
+                                            color: Theme.soft;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ToggleSwitch {
+                                            checked <=> root.keep-audio;
+                                            a11y-label: "Keep audio";
+                                            toggled(v) => { root.toggle-keep-audio(v); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Group 3: App
+                    VerticalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: root.is-bangla ? "অ্যাপ" : "App";
+                            font-family: Theme.font-display;
+                            font-size: 20px;
+                            font-weight: 700;
+                            color: Theme.ink;
+                        }
+
+                        Rectangle {
+                            border-radius: 12px;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.line;
+
+                            VerticalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+
+                                HorizontalLayout {
+                                    min-height: 56px;
+                                    alignment: space-between;
+                                    Text {
+                                        text: root.is-bangla ? "কম্পিউটারের সাথে চালু হবে" : "Start with the computer";
+                                        font-family: Theme.font-body;
+                                        font-size: 15px;
+                                        color: Theme.ink;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        ToggleSwitch {
+                                            checked <=> root.autostart;
+                                            a11y-label: "Start with system";
+                                            toggled(v) => { root.toggle-autostart(v); }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                HorizontalLayout {
+                                    min-height: 60px;
+                                    alignment: space-between;
+                                    Text {
+                                        text: root.is-bangla ? "ভাষা ও রং" : "Language and theme";
+                                        font-family: Theme.font-body;
+                                        font-size: 15px;
+                                        color: Theme.ink;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Rectangle {
+                                                height: 38px;
+                                                border-radius: 19px;
+                                                background: Theme.tint;
+                                                HorizontalLayout {
+                                                    padding: 3px;
+                                                    SegmentedOption {
+                                                        label: "বাংলা";
+                                                        active: root.is-bangla;
+                                                        clicked => { root.is-bangla = true; root.set-ui-lang("bn"); }
+                                                    }
+                                                    SegmentedOption {
+                                                        label: "English";
+                                                        active: !root.is-bangla;
+                                                        clicked => { root.is-bangla = false; root.set-ui-lang("en"); }
+                                                    }
+                                                }
+                                            }
+                                            Rectangle {
+                                                height: 38px;
+                                                border-radius: 19px;
+                                                background: Theme.tint;
+                                                HorizontalLayout {
+                                                    padding: 3px;
+                                                    SegmentedOption {
+                                                        label: root.is-bangla ? "সাদা" : "White";
+                                                        active: !root.dark-mode;
+                                                        clicked => { root.dark-mode = false; root.set-theme-dark(false); }
+                                                    }
+                                                    SegmentedOption {
+                                                        label: root.is-bangla ? "কালো" : "Black";
+                                                        active: root.dark-mode;
+                                                        clicked => { root.dark-mode = true; root.set-theme-dark(true); }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.line; }
+
+                                // Updates & About
+                                HorizontalLayout {
+                                    min-height: 64px;
+                                    padding-top: 8px;
+                                    padding-bottom: 8px;
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: "Shuno Desktop v" + root.app-version + " · GPLv3";
+                                            font-family: Theme.font-body;
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                            color: Theme.ink;
+                                        }
+                                        if root.update-status != "" : Text {
+                                            text: root.update-status;
+                                            font-family: Theme.font-body;
+                                            font-size: 12px;
+                                            color: Theme.green;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            PillButton {
+                                                label: root.update-checking
+                                                    ? (root.is-bangla ? "খুঁজছি..." : "Checking...")
+                                                    : (root.is-bangla ? "নতুন সংস্করণ খোঁজো" : "Check for updates");
+                                                variant: "outline";
+                                                compact: true;
+                                                enabled: !root.update-checking;
+                                                clicked => { root.check-updates-clicked(); }
+                                            }
+                                            PillButton {
+                                                label: "GitHub";
+                                                variant: "subtle";
+                                                compact: true;
+                                                clicked => { root.open-releases-clicked(); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Voice-typing floating dark slate (K3-K6): appears ONLY while dictating, never in taskbar
+export component OverlayWindow inherits Window {
+    title: "Shuno Slate";
+    no-frame: true;
+    always-on-top: true;
+    width: 480px;
+    height: 82px;
+    background: transparent;
+
+    in-out property <string> draft-text: "";
+    in-out property <string> timer-label: "০:০০";
+    in-out property <string> state-kind: "listening"; // "listening" | "writing" | "done" | "problem"
+    in-out property <string> banner-text: "";
+    in-out property <bool> is-bangla: true;
+    callback undo-clicked();
+    callback stop-clicked();
+    callback cancel-clicked();
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 14px;
+        background: Theme.slate-bg;
+        border-width: 1.5px;
+        border-color: root.state-kind == "listening" ? Theme.slate-green : #2A4038;
+        clip: true;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 4px;
+            background: root.state-kind == "problem" ? Theme.slate-red : Theme.slate-green;
+        }
+
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 12px;
+            padding-top: 6px;
+            spacing: 10px;
+            alignment: space-between;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+
+                Text {
+                    text: root.state-kind == "done"
+                        ? (root.is-bangla ? "লেখা হয়েছে ✓" : "Inserted ✓")
+                        : root.state-kind == "writing"
+                        ? (root.is-bangla ? "লিখছি..." : "Writing...")
+                        : root.state-kind == "problem"
+                        ? root.banner-text
+                        : (root.draft-text == ""
+                            ? (root.is-bangla ? "শুনছি... কথা বলো" : "Listening... speak now")
+                            : root.draft-text);
+                    font-family: Theme.font-display;
+                    font-size: 19px;
+                    font-weight: 600;
+                    color: Theme.slate-ink;
+                    overflow: elide;
+                }
+                if root.state-kind == "listening" : Text {
+                    text: root.is-bangla ? "থামাতে আবার চাপো · বাতিলে Esc" : "Press again to insert · Esc to cancel";
+                    font-family: Theme.font-body;
+                    font-size: 11px;
+                    color: Theme.slate-soft;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    if root.state-kind == "listening" : HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: root.timer-label;
+                            font-family: Theme.font-body;
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: Theme.slate-soft;
+                            vertical-alignment: center;
+                        }
+                        PillButton {
+                            label: "×";
+                            variant: "ghost";
+                            compact: true;
+                            clicked => { root.cancel-clicked(); }
+                        }
+                        PillButton {
+                            label: "✓";
+                            variant: "primary";
+                            compact: true;
+                            clicked => { root.stop-clicked(); }
+                        }
+                    }
+
+                    if root.state-kind == "done" : PillButton {
+                        label: root.is-bangla ? "ফেরত নাও" : "Undo";
+                        variant: "primary";
+                        compact: true;
+                        clicked => { root.undo-clicked(); }
+                    }
+                }
+            }
+        }
+    }
+}

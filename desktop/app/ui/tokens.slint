@@ -1,0 +1,32 @@
+import "../../../design/fonts/AnekBangla.ttf";
+import "../../../design/fonts/NotoSansBengali.ttf";
+
+export global Theme {
+    in-out property <bool> dark: false;
+
+    out property <color> bg: dark ? #0B1512 : #F5F8F6;
+    out property <color> surface: dark ? #13211C : #FFFFFF;
+    out property <color> surface-hover: dark ? #192B25 : #EEF4F1;
+    out property <color> ink: dark ? #E6F0EB : #10231D;
+    out property <color> soft: dark ? #9BB0A7 : #52665E;
+    out property <color> line: dark ? #24352E : #DCE5E0;
+    out property <color> green: dark ? #4CC9A0 : #0B6B52;
+    out property <color> green-hover: dark ? #5ED4AD : #0E7D60;
+    out property <color> on-green: dark ? #06231A : #FFFFFF;
+    out property <color> tint: dark ? #16332A : #E1EFE9;
+    out property <color> red: dark ? #FF6B70 : #D92D3A;
+    out property <color> red-tint: dark ? #321619 : #FCE8EA;
+    out property <color> on-red: dark ? #2B0508 : #FFFFFF;
+    out property <color> gold: dark ? #F6C65B : #F0B429;
+    out property <color> on-gold: #10231D;
+
+    // Overlay slate keeps one constant dark look in both themes (DESIGN.html).
+    out property <color> slate-bg: #10231D;
+    out property <color> slate-ink: #FFFFFF;
+    out property <color> slate-soft: #B9CCC4;
+    out property <color> slate-green: #4CC9A0;
+    out property <color> slate-red: #FF6B70;
+
+    out property <string> font-display: "Anek Bangla";
+    out property <string> font-body: "Noto Sans Bengali";
+}

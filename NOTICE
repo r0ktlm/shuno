@@ -1,0 +1,16 @@
+Shuno (শুনো)
+Copyright (C) 2027 Shuno Contributors
+
+Source code in this repository is licensed under the GNU General Public License
+version 3 or later (GPL-3.0-or-later).
+
+Finished Shuno Desktop executables link against Slint under its GPL-3.0-only
+license option; therefore, distributed Shuno Desktop binaries are licensed
+under the GNU General Public License version 3 (GPLv3).
+
+Third-party components include:
+- TinyASR (Apache-2.0) — https://github.com/dkaraush/tinyasr
+- Slint (GPL-3.0-only) — https://slint.dev
+- SQLite (Public Domain, via rusqlite MIT)
+- Symphonia (MPL-2.0)
+- Anek Bangla & Noto Sans Bengali fonts (SIL Open Font License 1.1)

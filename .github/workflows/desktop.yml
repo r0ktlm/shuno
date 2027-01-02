@@ -1,0 +1,236 @@
+name: Shuno Desktop CI
+
+on:
+  push:
+    branches: [main, desktop]
+    paths:
+      - 'desktop/**'
+      - 'rust/**'
+      - 'design/**'
+      - 'scripts/**'
+      - 'site/**'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'rust/**'
+      - 'design/**'
+      - 'scripts/**'
+      - 'site/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Format, Clippy, i18n, Brand & Privacy Checks
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux desktop dev libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake pkg-config libasound2-dev libpulse-dev libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+          components: clippy, rustfmt
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            desktop/target
+          key: desktop-check-${{ hashFiles('desktop/Cargo.lock', 'desktop/**/Cargo.toml') }}
+          restore-keys: desktop-check-
+
+      - name: Verify brand assets, i18n parity, and privacy network rules
+        working-directory: desktop
+        run: |
+          cargo run -p xtask -- brand --check
+          cargo run -p xtask -- check-i18n
+          cargo run -p xtask -- check-network
+
+      - name: Run Clippy
+        working-directory: desktop
+        run: cargo clippy --all-targets -- -D warnings
+
+  test:
+    name: Unit & Integration Tests (${{ matrix.os }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux dev libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake pkg-config libasound2-dev libpulse-dev libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libxcb-shape0-dev libxcb-xfixes0-dev xvfb
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            desktop/target
+          key: desktop-test-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock', 'desktop/**/Cargo.toml') }}
+          restore-keys: desktop-test-${{ runner.os }}-
+
+      - name: Run desktop unit tests
+        working-directory: desktop
+        run: cargo test -p shuno-desktop
+
+  build-desktop:
+    name: Build ${{ matrix.label }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            label: windows-x64
+            artifact: Shuno-windows-x64.exe
+            publish: true
+          - os: windows-11-arm
+            label: windows-arm64
+            artifact: Shuno-windows-arm64.exe
+            publish: true
+          - os: ubuntu-22.04
+            label: linux-x64
+            artifact: Shuno-linux-x64
+            publish: true
+          - os: ubuntu-22.04-arm
+            label: linux-arm64
+            artifact: Shuno-linux-arm64
+            publish: true
+          - os: macos-26
+            label: macos-arm64-source-verify
+            artifact: ""
+            publish: false
+          - os: macos-26-intel
+            label: macos-intel-source-verify
+            artifact: ""
+            publish: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux dev libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake pkg-config libasound2-dev libpulse-dev libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models/cache
+          key: shuno-models-v1-${{ hashFiles('scripts/fetch-models.sh') }}
+
+      - name: Fetch verified core models for macOS source verify
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/fetch-models.sh --cache-dir models/cache --unpack models/unpacked
+
+      - name: Build slim Windows/Linux executable (on-demand models)
+        if: runner.os != 'macOS'
+        working-directory: desktop
+        shell: bash
+        run: |
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
+          cargo build --release -p shuno-desktop
+          mkdir -p dist
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            cp target/release/shuno.exe "dist/${{ matrix.artifact }}"
+            ./target/release/shuno.exe --version
+            ./target/release/shuno.exe doctor
+          else
+            cp target/release/shuno "dist/${{ matrix.artifact }}"
+            ./target/release/shuno --version
+            ./target/release/shuno doctor
+          fi
+
+      - name: Verify macOS README source build (never published)
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        run: |
+          cargo run -p xtask --release -- package
+          ./dist/Shuno.app/Contents/MacOS/shuno --version
+          ./dist/Shuno.app/Contents/MacOS/shuno doctor
+          rm -rf dist/Shuno.app
+
+      - name: Upload Windows/Linux build artifact
+        if: matrix.publish == true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.label }}
+          path: desktop/dist/${{ matrix.artifact }}
+          retention-days: 14
+
+  wasm-site:
+    name: Verify Landing Page WebAssembly Build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.101.0"
+          targets: wasm32-unknown-unknown
+      - name: Build TinyASR WebAssembly module
+        working-directory: site/wasm
+        run: cargo build --release --target wasm32-unknown-unknown
+
+  publish-qa-prerelease:
+    name: Publish desktop-qa-latest pre-release
+    needs: [build-desktop, wasm-site]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/desktop' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows & Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-files
+        run: sha256sum Shuno-* > SHA256SUMS.txt
+
+      - name: Publish desktop-qa-latest pre-release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          tag_name: desktop-qa-latest
+          name: Shuno Desktop QA (Latest)
+          prerelease: true
+          make_latest: "false"
+          body: |
+            Automated QA build for Windows and Linux (ultra-slim single binary; core VAD/LID and chosen speech language download automatically on first use).
+            macOS is source-only: build locally with `cargo run -p xtask --release -- package`.
+          files: |
+            release-files/Shuno-*
+            release-files/SHA256SUMS.txt

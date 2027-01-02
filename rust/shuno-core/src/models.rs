@@ -33,6 +33,28 @@ impl ModelCache {
         &self.paths
     }
 
+    /// Override the TinyASR worker thread count (additive helper for desktop).
+    pub fn set_threads(&mut self, threads: usize) {
+        self.threads = threads.clamp(1, 8);
+    }
+
+    /// Update model paths at runtime (e.g., after an on-demand language download).
+    pub fn update_paths(&mut self, paths: ModelPaths) {
+        if self.paths.bn != paths.bn {
+            self.bn = None;
+        }
+        if self.paths.en != paths.en {
+            self.en = None;
+        }
+        if self.paths.lid != paths.lid || self.paths.vad != paths.vad {
+            self.lid = None;
+            self.bn = None;
+            self.en = None;
+            self.extra = None;
+        }
+        self.paths = paths;
+    }
+
     pub fn low_cpu(&self) -> bool {
         !self.keep_two_models
     }

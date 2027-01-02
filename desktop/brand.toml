@@ -1,0 +1,20 @@
+[brand]
+name_bn = "শুনো"
+name_en = "Shuno"
+app_id = "app.shuno.Shuno"
+website = "https://r0ktlm.github.io/shuno"
+repository = "https://github.com/r0ktlm/shuno"
+releases_api = "https://api.github.com/repos/r0ktlm/shuno/releases/latest"
+releases_page = "https://github.com/r0ktlm/shuno/releases"
+issues_page = "https://github.com/r0ktlm/shuno/issues"
+license = "GPL-3.0-or-later"
+intro = "matra" # "matra" or "fade"
+
+[colors]
+green = "#0B6B52"
+green_dark = "#4CC9A0"
+red = "#D92D3A"
+red_dark = "#FF6B70"
+ink = "#10231D"
+bg_light = "#F5F8F6"
+bg_dark = "#0B1512"

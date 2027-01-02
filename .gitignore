@@ -49,3 +49,10 @@ tmp/
 .gradle/
 .DS_Store
 Thumbs.db
+
+# Desktop & WebAssembly build outputs
+desktop/target/
+desktop/dist/
+site/wasm/target/
+_site/
+

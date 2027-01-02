@@ -984,6 +984,8 @@ The owner then adds two secrets in GitHub → Settings → Secrets and variables
 
 ## 18. Windows later
 
+> Replaced by [`DESKTOP_PLAN.md`](DESKTOP_PLAN.md) (Windows, Linux, and macOS).
+
 After Android works, `shuno-core` is reused without changes, because it contains no Android code. `shuno-cli` already proves it runs on Windows. The Windows app adds its own microphone input (WASAPI), a floating button, a global shortcut, text insertion and a desktop screen, for example with Tauri or Slint. TinyASR includes faster code paths for AVX2 and newer processors. Do not start this before section 16 passes.
 
 ---
