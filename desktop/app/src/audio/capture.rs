@@ -143,7 +143,7 @@ fn build_mono_input_stream(
 ) -> Result<cpal::Stream, String> {
     let channels = (config.channels() as usize).max(1);
     let sample_format = config.sample_format();
-    let stream_config: cpal::StreamConfig = config.clone().into();
+    let stream_config: cpal::StreamConfig = (*config).into();
 
     let err_fn = |err| tracing::warn!("Audio input stream error: {err}");
 
