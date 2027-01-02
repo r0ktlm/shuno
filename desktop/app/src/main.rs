@@ -26,7 +26,10 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 use slint::{ComponentHandle, ModelRc, PhysicalPosition, SharedString, Timer, TimerMode, VecModel};
 
-use crate::audio::capture::{ActiveRecorder, default_microphone_name, find_recoverable_recordings};
+use crate::audio::capture::{
+    ActiveRecorder, MicLevelMonitor, clear_recoverable_recordings, default_microphone_name,
+    find_recoverable_recordings, list_microphones,
+};
 use crate::audio::flac_store::encode_wav_to_flac;
 use crate::audio::import::decode_to_wav_16k;
 use crate::audio::mixer::{Utterance, merge_two_sides};
@@ -57,7 +60,7 @@ const WAVE_BARS: usize = 24;
 struct RecordingSession {
     recorder: ActiveRecorder,
     title: String,
-    include_computer: bool,
+    source_mode: String,
     live_stop: Arc<AtomicBool>,
     live_draft: Arc<Mutex<String>>,
 }
@@ -119,20 +122,18 @@ fn run_gui() -> Result<(), String> {
     );
     let platform: Arc<Box<dyn Platform>> = Arc::new(create_platform());
 
-    // Sync saved replacements into engine on startup.
     sync_engine_preferences(&db, &engine);
 
-    // Purge expired soft-deleted transcripts (> 30 days).
     if let Ok(db_g) = db.lock() {
         let _ = db_g.purge_expired_deleted();
     }
 
     let ui = MainWindow::new().map_err(|e| format!("create MainWindow: {e}"))?;
-    let thread_win = ThreadWindow::new().ok();
     let overlay_win = OverlayWindow::new().ok();
 
     let active_rec: Arc<Mutex<Option<RecordingSession>>> = Arc::new(Mutex::new(None));
     let active_dict: Arc<Mutex<Option<DictationSession>>> = Arc::new(Mutex::new(None));
+    let mic_monitor: Arc<Mutex<Option<MicLevelMonitor>>> = Arc::new(Mutex::new(None));
     let dict_machine: Arc<Mutex<DictationMachine>> = Arc::new(Mutex::new(DictationMachine::new(
         settings.lock().unwrap().trigger_mode,
     )));
@@ -142,16 +143,16 @@ fn run_gui() -> Result<(), String> {
     let downloading_langs: Arc<Mutex<HashMap<String, i32>>> = Arc::new(Mutex::new(HashMap::new()));
     let overlay_hide_deadline: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
 
-    // Apply initial settings and microphone status.
+    // Apply initial settings and populate available microphones.
     {
         let s = settings.lock().unwrap();
         let is_bn = s.ui_lang != "en";
         ui.set_is_bangla(is_bn);
         ui.set_dark_mode(s.theme == ThemeMode::Dark);
         ui.set_speech_mode(SharedString::from(s.speech_mode.as_str()));
+        ui.set_audio_source_mode(SharedString::from(s.audio_source_mode.as_str()));
         ui.set_hotkey_setting(SharedString::from(s.hotkey.as_str()));
         ui.set_hotkey_label(SharedString::from(s.hotkey.replace('+', " ")));
-        ui.set_show_thread(s.show_thread);
         ui.set_silence_stop_secs(s.silence_stop_secs as i32);
         ui.set_keep_dictated(s.keep_dictated);
         ui.set_keep_audio(s.keep_audio);
@@ -163,14 +164,6 @@ fn run_gui() -> Result<(), String> {
             0,
         )));
 
-        if let Some(mic) = default_microphone_name() {
-            ui.set_mic_available(true);
-            ui.set_active_mic_name(SharedString::from(mic));
-        } else {
-            ui.set_mic_available(false);
-            ui.set_active_mic_name(SharedString::from(""));
-        }
-
         if let Some(ref ow) = overlay_win {
             ow.set_is_bangla(is_bn);
         }
@@ -180,24 +173,18 @@ fn run_gui() -> Result<(), String> {
         }
     }
 
-    // Show floating screen-edge thread if enabled and onboarding is already done.
-    if let Some(ref tw) = thread_win {
-        let s = settings.lock().unwrap();
-        if s.onboarding_done && s.show_thread {
-            position_and_show_thread(tw, platform.as_ref().as_ref());
-        }
-    }
+    refresh_microphones_ui(&ui, &settings);
 
-    // Check for unfinished recordings from a prior crash.
+    // Automatically remove tiny leftover WAV files (< 1 s); only notify for real unfinished recordings.
     let recoverable = find_recoverable_recordings(&work_dir());
     if !recoverable.is_empty() {
         let is_bn = ui.get_is_bangla();
         set_banner(
             &ui,
             if is_bn {
-                "আগের অসম্পূর্ণ রেকর্ড পাওয়া গেছে — work ফোল্ডারে সংরক্ষিত আছে।"
+                "আগের অসম্পূর্ণ রেকর্ড work ফোল্ডারে আছে (× চাপলে পরিষ্কার হবে)।"
             } else {
-                "Unfinished recording found from an earlier session."
+                "Unfinished recording found in work folder (click × to clear)."
             },
             false,
         );
@@ -209,15 +196,14 @@ fn run_gui() -> Result<(), String> {
     refresh_my_words(&ui, &db);
     refresh_replacements(&ui, &db);
 
-    // Helper closure to start/stop global dictation (shared by hotkey, edge thread, Notes card, IPC).
+    // Helper closure for global voice typing (hotkey, Notes card, CLI toggle).
     let overlay_weak_for_dict = overlay_win.as_ref().map(|w| w.as_weak());
-    let thread_weak_for_dict = thread_win.as_ref().map(|w| w.as_weak());
 
     let trigger_dictation_toggle = {
         let ui_w = ui.as_weak();
         let ov_w = overlay_weak_for_dict.clone();
-        let tw_w = thread_weak_for_dict.clone();
         let active_dict = Arc::clone(&active_dict);
+        let mic_monitor = Arc::clone(&mic_monitor);
         let dict_machine = Arc::clone(&dict_machine);
         let engine = Arc::clone(&engine);
         let db = Arc::clone(&db);
@@ -235,18 +221,12 @@ fn run_gui() -> Result<(), String> {
                 let mut m = dict_machine.lock().unwrap();
                 match signal {
                     Some(HotkeySignal::Down) => {
-                        let was_listening =
-                            matches!(m.state, DictationState::Listening { .. });
+                        let was_listening = matches!(m.state, DictationState::Listening { .. });
                         m.handle(DictationEvent::HotkeyDown, now, Some(focus.clone()));
-                        if was_listening {
-                            "finish"
-                        } else {
-                            "start"
-                        }
+                        if was_listening { "finish" } else { "start" }
                     }
                     Some(HotkeySignal::Up) => {
-                        let was_listening =
-                            matches!(m.state, DictationState::Listening { .. });
+                        let was_listening = matches!(m.state, DictationState::Listening { .. });
                         m.handle(DictationEvent::HotkeyUp, now, Some(focus.clone()));
                         if was_listening && m.state == DictationState::Writing {
                             "finish"
@@ -255,7 +235,6 @@ fn run_gui() -> Result<(), String> {
                         }
                     }
                     None => {
-                        // Simple click toggle (from edge thread, Notes card, or CLI toggle)
                         if matches!(m.state, DictationState::Listening { .. }) {
                             m.state = DictationState::Writing;
                             m.state_entered_at = now;
@@ -278,10 +257,16 @@ fn run_gui() -> Result<(), String> {
 
             match action {
                 "start" => {
-                    let speech_mode = settings.lock().unwrap().speech_mode.clone();
+                    let (speech_mode, is_bn, preferred_mic) = {
+                        let s = settings.lock().unwrap();
+                        (
+                            s.speech_mode.clone(),
+                            s.ui_lang != "en",
+                            s.selected_mic.clone(),
+                        )
+                    };
                     if !models_ready_for_mode(&mdir_c, &speech_mode) {
                         dict_machine.lock().unwrap().state = DictationState::Resting;
-                        let is_bn = settings.lock().unwrap().ui_lang != "en";
                         spawn_model_setup(
                             ui_w.clone(),
                             mdir_c.clone(),
@@ -306,21 +291,16 @@ fn run_gui() -> Result<(), String> {
                         return;
                     }
 
-                    // Position and show overlay slate without stealing focus.
+                    // Release preview mic monitor while dictating.
+                    *mic_monitor.lock().unwrap() = None;
+
                     let caret = platform.caret_rect();
                     let screen = platform.primary_screen_size();
                     let plat_c = Arc::clone(&platform);
                     let ov_c = ov_w.clone();
-                    let tw_c = tw_w.clone();
-                    let is_bn = settings.lock().unwrap().ui_lang != "en";
                     *hide_dl.lock().unwrap() = None;
 
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ref tw_weak) = tw_c
-                            && let Some(tw) = tw_weak.upgrade()
-                        {
-                            tw.set_listening(true);
-                        }
                         if let Some(ref ov_weak) = ov_c
                             && let Some(ow) = ov_weak.upgrade()
                         {
@@ -343,8 +323,14 @@ fn run_gui() -> Result<(), String> {
                     let (live_tx, live_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(32);
                     let live_stop = Arc::new(AtomicBool::new(false));
                     let live_draft = Arc::new(Mutex::new(String::new()));
+                    let pref_opt = (!preferred_mic.is_empty()).then_some(preferred_mic.as_str());
 
-                    match ActiveRecorder::start_with_options(wav_path, None, Some(live_tx)) {
+                    match ActiveRecorder::start_configured(
+                        Some(wav_path),
+                        pref_opt,
+                        None,
+                        Some(live_tx),
+                    ) {
                         Ok(recorder) => {
                             let phrases = db
                                 .lock()
@@ -374,13 +360,7 @@ fn run_gui() -> Result<(), String> {
                             *hide_dl.lock().unwrap() =
                                 Some(Instant::now() + Duration::from_secs(3));
                             let ov_c2 = ov_w.clone();
-                            let tw_c2 = tw_w.clone();
                             let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(ref tw_weak) = tw_c2
-                                    && let Some(tw) = tw_weak.upgrade()
-                                {
-                                    tw.set_listening(false);
-                                }
                                 if let Some(ref ov_weak) = ov_c2
                                     && let Some(ow) = ov_weak.upgrade()
                                 {
@@ -401,7 +381,6 @@ fn run_gui() -> Result<(), String> {
                         Arc::clone(&platform),
                         ui_w.clone(),
                         ov_w.clone(),
-                        tw_w.clone(),
                         Arc::clone(&hide_dl),
                     );
                 }
@@ -409,14 +388,6 @@ fn run_gui() -> Result<(), String> {
             }
         })
     };
-
-    // Wire floating Edge Thread click -> toggle voice typing!
-    if let Some(ref tw) = thread_win {
-        let toggle_cb = Arc::clone(&trigger_dictation_toggle);
-        tw.on_clicked(move || {
-            toggle_cb(None);
-        });
-    }
 
     // Wire Overlay Slate callbacks (Stop, Cancel, Undo)
     if let Some(ref ow) = overlay_win {
@@ -430,7 +401,6 @@ fn run_gui() -> Result<(), String> {
             let active_dict = Arc::clone(&active_dict);
             let dict_machine = Arc::clone(&dict_machine);
             let ov_w = overlay_weak_for_dict.clone();
-            let tw_w = thread_weak_for_dict.clone();
             let hide_dl = Arc::clone(&overlay_hide_deadline);
             ow.on_cancel_clicked(move || {
                 if let Some(sess) = active_dict.lock().unwrap().take() {
@@ -440,11 +410,6 @@ fn run_gui() -> Result<(), String> {
                 }
                 dict_machine.lock().unwrap().state = DictationState::Resting;
                 *hide_dl.lock().unwrap() = None;
-                if let Some(ref tw_weak) = tw_w
-                    && let Some(tw) = tw_weak.upgrade()
-                {
-                    tw.set_listening(false);
-                }
                 if let Some(ref ov_weak) = ov_w
                     && let Some(ow) = ov_weak.upgrade()
                 {
@@ -458,7 +423,10 @@ fn run_gui() -> Result<(), String> {
             let ov_w = overlay_weak_for_dict.clone();
             let hide_dl = Arc::clone(&overlay_hide_deadline);
             ow.on_undo_clicked(move || {
-                let _ = dict_machine.lock().unwrap().trigger_undo(platform.as_ref().as_ref());
+                let _ = dict_machine
+                    .lock()
+                    .unwrap()
+                    .trigger_undo(platform.as_ref().as_ref());
                 *hide_dl.lock().unwrap() = None;
                 if let Some(ref ov_weak) = ov_w
                     && let Some(ow) = ov_weak.upgrade()
@@ -520,15 +488,15 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // ==================== 30 FPS LIVE UI TIMER ====================
-    // Drives: recording clock + waveform bars, audio playback progress, dictation timer & auto-hide.
+    // ==================== 20 FPS LIVE UI TIMER ====================
+    // Drives: recording clock + waveform, live mic test meter, playback scrubber, dictation timer.
     let ui_timer = Timer::default();
     {
         let ui_w = ui.as_weak();
         let ov_w = overlay_weak_for_dict.clone();
-        let tw_w = thread_weak_for_dict.clone();
         let active_rec = Arc::clone(&active_rec);
         let active_dict = Arc::clone(&active_dict);
+        let mic_monitor = Arc::clone(&mic_monitor);
         let dict_machine = Arc::clone(&dict_machine);
         let audio_player = Arc::clone(&audio_player);
         let engine = Arc::clone(&engine);
@@ -541,6 +509,7 @@ fn run_gui() -> Result<(), String> {
         let mut comp_bars = vec![0.0f32; WAVE_BARS];
         let mut smooth_mic = 0.0f32;
         let mut smooth_comp = 0.0f32;
+        let mut smooth_preview = 0.0f32;
         let mut tick_count: u64 = 0;
 
         ui_timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
@@ -565,13 +534,26 @@ fn run_gui() -> Result<(), String> {
                 smooth_comp = smooth_level(smooth_comp, raw_comp, 50.0);
 
                 if !sess.recorder.is_paused() {
+                    let primary = if sess.source_mode == "computer" {
+                        smooth_comp
+                    } else {
+                        smooth_mic
+                    };
                     mic_bars.remove(0);
-                    mic_bars.push(smooth_mic.max(0.06));
+                    mic_bars.push(primary.max(0.06));
                     comp_bars.remove(0);
                     comp_bars.push(smooth_comp);
                 }
                 w.set_wave_mic_levels(ModelRc::from(Rc::new(VecModel::from(mic_bars.clone()))));
                 w.set_wave_comp_levels(ModelRc::from(Rc::new(VecModel::from(comp_bars.clone()))));
+            } else if let Ok(mon_g) = mic_monitor.lock()
+                && let Some(ref mon) = *mon_g
+                && let Some(w) = ui_w.upgrade()
+            {
+                // Live mic test meter while on Record / Settings page
+                let raw = rms_to_level(mon.current_rms());
+                smooth_preview = smooth_level(smooth_preview, raw, 50.0);
+                w.set_mic_test_level((smooth_preview * 100.0).round() as i32);
             }
 
             // 2. Audio playback progress in transcript view
@@ -643,7 +625,6 @@ fn run_gui() -> Result<(), String> {
                     Arc::clone(&platform),
                     ui_w.clone(),
                     ov_w.clone(),
-                    tw_w.clone(),
                     Arc::clone(&hide_dl),
                 );
             }
@@ -671,6 +652,7 @@ fn run_gui() -> Result<(), String> {
     {
         let ui_w = ui.as_weak();
         ui.on_dismiss_banner(move || {
+            clear_recoverable_recordings(&work_dir());
             if let Some(w) = ui_w.upgrade() {
                 w.set_status_banner(SharedString::from(""));
                 w.set_status_is_error(false);
@@ -680,21 +662,66 @@ fn run_gui() -> Result<(), String> {
 
     {
         let audio_player = Arc::clone(&audio_player);
+        let mic_monitor = Arc::clone(&mic_monitor);
+        let active_rec = Arc::clone(&active_rec);
+        let settings = Arc::clone(&settings);
         let ui_w = ui.as_weak();
         ui.on_switch_tab(move |tab| {
             if tab != "transcript" {
                 *audio_player.lock().unwrap() = None;
             }
-            if tab == "record"
-                && let Some(w) = ui_w.upgrade()
-            {
-                if let Some(mic) = default_microphone_name() {
-                    w.set_mic_available(true);
-                    w.set_active_mic_name(SharedString::from(mic));
+            if let Some(w) = ui_w.upgrade() {
+                w.set_capturing_hotkey(false);
+                let wants_preview = (tab == "record" || tab == "settings")
+                    && active_rec.lock().unwrap().is_none();
+                if wants_preview {
+                    refresh_microphones_ui(&w, &settings);
+                    restart_mic_monitor(&mic_monitor, &settings);
                 } else {
-                    w.set_mic_available(false);
+                    *mic_monitor.lock().unwrap() = None;
+                    w.set_mic_test_level(0);
                 }
             }
+        });
+    }
+
+    {
+        let settings = Arc::clone(&settings);
+        let mic_monitor = Arc::clone(&mic_monitor);
+        let ui_w = ui.as_weak();
+        ui.on_refresh_mics(move || {
+            if let Some(w) = ui_w.upgrade() {
+                refresh_microphones_ui(&w, &settings);
+                restart_mic_monitor(&mic_monitor, &settings);
+            }
+        });
+    }
+
+    {
+        let settings = Arc::clone(&settings);
+        let mic_monitor = Arc::clone(&mic_monitor);
+        let ui_w = ui.as_weak();
+        ui.on_select_mic(move |name| {
+            {
+                let mut s = settings.lock().unwrap();
+                s.selected_mic = name.to_string();
+                let _ = s.save(&settings_path());
+            }
+            if let Some(w) = ui_w.upgrade() {
+                w.set_active_mic_name(name);
+                w.set_mic_available(true);
+                w.set_mic_test_level(0);
+            }
+            restart_mic_monitor(&mic_monitor, &settings);
+        });
+    }
+
+    {
+        let settings = Arc::clone(&settings);
+        ui.on_set_audio_source_mode(move |mode| {
+            let mut s = settings.lock().unwrap();
+            s.audio_source_mode = mode.to_string();
+            let _ = s.save(&settings_path());
         });
     }
 
@@ -754,22 +781,20 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // Finish onboarding -> save language choice, open Notes, show edge thread, & auto-download first-use models!
+    // Finish onboarding -> save language choice, enter Notes, & auto-download first-use models!
     {
         let settings = Arc::clone(&settings);
         let ui_w = ui.as_weak();
-        let tw_w = thread_weak_for_dict.clone();
-        let platform = Arc::clone(&platform);
         let mdir_c = mdir.clone();
         let engine = Arc::clone(&engine);
         let setup_busy = Arc::clone(&model_setup_busy);
         let dl_langs = Arc::clone(&downloading_langs);
         ui.on_finish_onboarding(move || {
-            let (speech_mode, show_thread) = {
+            let speech_mode = {
                 let mut s = settings.lock().unwrap();
                 s.onboarding_done = true;
                 let _ = s.save(&settings_path());
-                (s.speech_mode.clone(), s.show_thread)
+                s.speech_mode.clone()
             };
             if let Some(w) = ui_w.upgrade() {
                 w.set_active_tab(SharedString::from("notes"));
@@ -787,12 +812,6 @@ fn run_gui() -> Result<(), String> {
                         Arc::clone(&dl_langs),
                     );
                 }
-            }
-            if show_thread
-                && let Some(ref tw_weak) = tw_w
-                && let Some(tw) = tw_weak.upgrade()
-            {
-                position_and_show_thread(&tw, platform.as_ref().as_ref());
             }
         });
     }
@@ -849,7 +868,7 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // Open transcript + load audio player if audio file exists
+    // Open / Delete / Rename / Edit Transcript & Playback
     {
         let db = Arc::clone(&db);
         let audio_player = Arc::clone(&audio_player);
@@ -860,7 +879,6 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // Delete transcript
     {
         let db = Arc::clone(&db);
         let audio_player = Arc::clone(&audio_player);
@@ -894,7 +912,6 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // Rename transcript
     {
         let db = Arc::clone(&db);
         let ui_w = ui.as_weak();
@@ -914,7 +931,6 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // Save inline paragraph edit (preserving word timestamps)
     {
         let db = Arc::clone(&db);
         let audio_player = Arc::clone(&audio_player);
@@ -930,7 +946,8 @@ fn run_gui() -> Result<(), String> {
                 && let Some(old_p) = paras.into_iter().find(|p| p.id == para_id as i64)
             {
                 let updated_words = preserve_word_times(&old_p.words, new_text.as_str());
-                let _ = db_g.update_paragraph_text(para_id as i64, new_text.as_str(), &updated_words);
+                let _ =
+                    db_g.update_paragraph_text(para_id as i64, new_text.as_str(), &updated_words);
             }
             load_transcript_into_ui(&w, &db, &audio_player, tx_id);
             let q = w.get_search_query().to_string();
@@ -938,7 +955,6 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // Audio playback controls
     {
         let audio_player = Arc::clone(&audio_player);
         let ui_w = ui.as_weak();
@@ -996,7 +1012,7 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // Export transcript (Copy, TXT, DOCX, real SRT!)
+    // Export transcript
     {
         let db = Arc::clone(&db);
         let ui_w = ui.as_weak();
@@ -1047,11 +1063,7 @@ fn run_gui() -> Result<(), String> {
                         if std::fs::write(&path, txt).is_ok() {
                             set_banner(
                                 &w,
-                                if is_bn {
-                                    "TXT ফাইল সেভ হয়েছে।"
-                                } else {
-                                    "Saved TXT file."
-                                },
+                                if is_bn { "TXT ফাইল সেভ হয়েছে।" } else { "Saved TXT file." },
                                 false,
                             );
                         }
@@ -1066,11 +1078,7 @@ fn run_gui() -> Result<(), String> {
                     {
                         set_banner(
                             &w,
-                            if is_bn {
-                                "DOCX ফাইল সেভ হয়েছে।"
-                            } else {
-                                "Saved DOCX file."
-                            },
+                            if is_bn { "DOCX ফাইল সেভ হয়েছে।" } else { "Saved DOCX file." },
                             false,
                         );
                     }
@@ -1099,7 +1107,7 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // File import callback with real live progress & automatic first-use model download!
+    // File import callback with live progress
     {
         let db = Arc::clone(&db);
         let engine = Arc::clone(&engine);
@@ -1146,7 +1154,6 @@ fn run_gui() -> Result<(), String> {
                         filename
                     };
 
-                    // Ensure required models exist on first use before decoding/transcribing!
                     if !models_ready_for_mode(&mdir_bg, &speech_mode) {
                         let w_m = weak.clone();
                         let name_m = display_name.clone();
@@ -1187,7 +1194,6 @@ fn run_gui() -> Result<(), String> {
                         });
                     }
 
-                    // Stage 1: Decode media file
                     {
                         let w2 = weak.clone();
                         let n2 = display_name.clone();
@@ -1220,7 +1226,6 @@ fn run_gui() -> Result<(), String> {
                         }
                     };
 
-                    // Stage 2: Transcribe with real progress updates
                     let phrases = db_c
                         .lock()
                         .ok()
@@ -1265,7 +1270,6 @@ fn run_gui() -> Result<(), String> {
                         }
                     };
 
-                    // Stage 3: Save FLAC & SQLite
                     let flac_opt = if keep_audio {
                         let flac_path = audio_dir().join(format!(
                             "{}_{}.flac",
@@ -1321,9 +1325,10 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // Start / Pause / Discard / Stop Recording callbacks
+    // Start / Pause / Discard / Stop Recording callbacks (with selectable mic + 3-way audio source)
     {
         let rec_arc = Arc::clone(&active_rec);
+        let mic_monitor = Arc::clone(&mic_monitor);
         let engine = Arc::clone(&engine);
         let db = Arc::clone(&db);
         let settings = Arc::clone(&settings);
@@ -1332,10 +1337,16 @@ fn run_gui() -> Result<(), String> {
         let dl_langs = Arc::clone(&downloading_langs);
         let ui_w = ui.as_weak();
 
-        ui.on_start_recording(move |title_arg, include_comp| {
-            let speech_mode = settings.lock().unwrap().speech_mode.clone();
+        ui.on_start_recording(move |title_arg, source_mode_arg| {
+            let (speech_mode, is_bn, preferred_mic) = {
+                let s = settings.lock().unwrap();
+                (
+                    s.speech_mode.clone(),
+                    s.ui_lang != "en",
+                    s.selected_mic.clone(),
+                )
+            };
             if !models_ready_for_mode(&mdir_c, &speech_mode) {
-                let is_bn = settings.lock().unwrap().ui_lang != "en";
                 spawn_model_setup(
                     ui_w.clone(),
                     mdir_c.clone(),
@@ -1349,7 +1360,7 @@ fn run_gui() -> Result<(), String> {
                     w.set_active_tab(SharedString::from("notes"));
                     set_banner(
                         &w,
-                        if w.get_is_bangla() {
+                        if is_bn {
                             "প্রথমে অফলাইন ভয়েস মডেল ডাউনলোড হচ্ছে — শেষ হলেই রেকর্ড শুরু করতে পারবে।"
                         } else {
                             "Downloading offline speech model first — once finished you can record offline."
@@ -1360,14 +1371,28 @@ fn run_gui() -> Result<(), String> {
                 return;
             }
 
+            // Pause live test meter while recording takes exclusive/active audio focus.
+            *mic_monitor.lock().unwrap() = None;
+
+            let mode = source_mode_arg.to_string();
             let ts = now_unix_secs();
-            let wav_path = work_dir().join(format!("rec_{ts}.wav"));
-            let comp_path = include_comp.then(|| work_dir().join(format!("rec_comp_{ts}.wav")));
+            let mic_wav = if mode == "computer" {
+                None
+            } else {
+                Some(work_dir().join(format!("rec_{ts}.wav")))
+            };
+            let comp_wav = if mode == "both" || mode == "computer" {
+                Some(work_dir().join(format!("rec_comp_{ts}.wav")))
+            } else {
+                None
+            };
+            let pref_opt = (!preferred_mic.is_empty()).then_some(preferred_mic.as_str());
+
             let (live_tx, live_rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(32);
             let live_stop = Arc::new(AtomicBool::new(false));
             let live_draft = Arc::new(Mutex::new(String::new()));
 
-            match ActiveRecorder::start_with_options(wav_path, comp_path, Some(live_tx)) {
+            match ActiveRecorder::start_configured(mic_wav, pref_opt, comp_wav, Some(live_tx)) {
                 Ok(rec) => {
                     let phrases = db
                         .lock()
@@ -1387,7 +1412,7 @@ fn run_gui() -> Result<(), String> {
                     *rec_arc.lock().unwrap() = Some(RecordingSession {
                         recorder: rec,
                         title: title_arg.trim().to_string(),
-                        include_computer: include_comp,
+                        source_mode: mode,
                         live_stop,
                         live_draft,
                     });
@@ -1407,9 +1432,9 @@ fn run_gui() -> Result<(), String> {
                 }
                 Err(e) => {
                     if let Some(w) = ui_w.upgrade() {
-                        w.set_mic_available(false);
                         set_banner(&w, &e, true);
                     }
+                    restart_mic_monitor(&mic_monitor, &settings);
                 }
             }
         });
@@ -1433,12 +1458,16 @@ fn run_gui() -> Result<(), String> {
 
     {
         let rec_arc = Arc::clone(&active_rec);
+        let mic_monitor = Arc::clone(&mic_monitor);
+        let settings = Arc::clone(&settings);
         let ui_w = ui.as_weak();
         ui.on_discard_recording(move || {
             if let Some(sess) = rec_arc.lock().unwrap().take() {
                 sess.live_stop.store(true, Ordering::Relaxed);
                 let (mic_wav, comp_wav) = sess.recorder.stop_tracks();
-                let _ = std::fs::remove_file(mic_wav);
+                if let Some(mp) = mic_wav {
+                    let _ = std::fs::remove_file(mp);
+                }
                 if let Some(cp) = comp_wav {
                     let _ = std::fs::remove_file(cp);
                 }
@@ -1458,11 +1487,13 @@ fn run_gui() -> Result<(), String> {
                     WAVE_BARS
                 ]))));
             }
+            restart_mic_monitor(&mic_monitor, &settings);
         });
     }
 
     {
         let rec_arc = Arc::clone(&active_rec);
+        let mic_monitor = Arc::clone(&mic_monitor);
         let engine = Arc::clone(&engine);
         let db = Arc::clone(&db);
         let audio_player = Arc::clone(&audio_player);
@@ -1502,6 +1533,8 @@ fn run_gui() -> Result<(), String> {
             let engine_c = Arc::clone(&engine);
             let db_c = Arc::clone(&db);
             let player_c = Arc::clone(&audio_player);
+            let mon_c = Arc::clone(&mic_monitor);
+            let set_c = Arc::clone(&settings);
             let weak = ui_w.clone();
 
             std::thread::spawn(move || {
@@ -1511,32 +1544,38 @@ fn run_gui() -> Result<(), String> {
                     .and_then(|g| g.list_my_words().ok())
                     .unwrap_or_default();
 
-                let w_p = weak.clone();
-                let mut last_pct = -1i32;
-                let mic_words = engine_c
-                    .transcribe_wav(&mic_wav, &speech_mode, phrases.clone(), |p| {
-                        let span = if comp_wav.is_some() { 45.0 } else { 85.0 };
-                        let pct = (5.0 + p.clamp(0.0, 1.0) * span).round() as i32;
-                        if pct != last_pct {
-                            last_pct = pct;
-                            let w2 = w_p.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(w) = w2.upgrade() {
-                                    w.set_recording_finalize_percent(pct);
-                                }
-                            });
-                        }
-                    })
-                    .unwrap_or_default();
-
                 let you_lbl = if is_bn { "তুমি" } else { "You" };
                 let other_lbl = if is_bn { "ওপাশ" } else { "Other side" };
 
+                let mic_words = if let Some(ref mwav) = mic_wav {
+                    let w_p = weak.clone();
+                    let span = if comp_wav.is_some() { 45.0 } else { 85.0 };
+                    let mut last_pct = -1i32;
+                    engine_c
+                        .transcribe_wav(mwav, &speech_mode, phrases.clone(), |p| {
+                            let pct = (5.0 + p.clamp(0.0, 1.0) * span).round() as i32;
+                            if pct != last_pct {
+                                last_pct = pct;
+                                let w2 = w_p.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_recording_finalize_percent(pct);
+                                    }
+                                });
+                            }
+                        })
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+
                 let paragraphs = if let Some(ref cwav) = comp_wav {
                     let w_p2 = weak.clone();
+                    let base = if mic_wav.is_some() { 50.0 } else { 5.0 };
+                    let span = if mic_wav.is_some() { 42.0 } else { 85.0 };
                     let comp_words = engine_c
                         .transcribe_wav(cwav, &speech_mode, phrases, |p| {
-                            let pct = (50.0 + p.clamp(0.0, 1.0) * 42.0).round() as i32;
+                            let pct = (base + p.clamp(0.0, 1.0) * span).round() as i32;
                             let w2 = w_p2.clone();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(w) = w2.upgrade() {
@@ -1546,14 +1585,22 @@ fn run_gui() -> Result<(), String> {
                         })
                         .unwrap_or_default();
 
-                    let mic_utts = words_to_utterances(&mic_words, "me", 0.16);
-                    let comp_utts = words_to_utterances(&comp_words, "other", 0.16);
-                    merge_two_sides(&mic_utts, &comp_utts, 0.12, you_lbl, other_lbl)
+                    if mic_wav.is_some() {
+                        let mic_utts = words_to_utterances(&mic_words, "me", 0.16);
+                        let comp_utts = words_to_utterances(&comp_words, "other", 0.16);
+                        merge_two_sides(&mic_utts, &comp_utts, 0.12, you_lbl, other_lbl)
+                    } else {
+                        words_to_stored_paragraphs(
+                            &comp_words,
+                            dur_ms,
+                            "other",
+                            Some(other_lbl.to_string()),
+                        )
+                    }
                 } else {
                     words_to_stored_paragraphs(&mic_words, dur_ms, "me", Some(you_lbl.to_string()))
                 };
 
-                // Fall back to live draft if final pass yielded empty but live had words.
                 let paragraphs = if paragraphs.is_empty() && !live_fallback.trim().is_empty() {
                     vec![StoredParagraph {
                         id: 0,
@@ -1578,19 +1625,25 @@ fn run_gui() -> Result<(), String> {
                     "New recording".to_string()
                 };
 
-                let mic_flac = if keep_audio && !paragraphs.is_empty() {
-                    let flac_p = audio_dir().join(format!(
-                        "{}_{}.flac",
-                        sanitize_filename(&title),
-                        now_unix_secs()
-                    ));
-                    encode_wav_to_flac(&mic_wav, &flac_p)
-                        .ok()
-                        .map(|_| flac_p.to_string_lossy().into_owned())
+                let primary_flac = if keep_audio && !paragraphs.is_empty() {
+                    mic_wav
+                        .as_ref()
+                        .or(comp_wav.as_ref())
+                        .and_then(|src| {
+                            let flac_p = audio_dir().join(format!(
+                                "{}_{}.flac",
+                                sanitize_filename(&title),
+                                now_unix_secs()
+                            ));
+                            encode_wav_to_flac(src, &flac_p)
+                                .ok()
+                                .map(|_| flac_p.to_string_lossy().into_owned())
+                        })
                 } else {
                     None
                 };
-                let comp_flac = if keep_audio && !paragraphs.is_empty() {
+
+                let comp_flac = if keep_audio && !paragraphs.is_empty() && mic_wav.is_some() {
                     comp_wav.as_ref().and_then(|cp| {
                         let flac_p = audio_dir().join(format!(
                             "{}_other_{}.flac",
@@ -1605,7 +1658,9 @@ fn run_gui() -> Result<(), String> {
                     None
                 };
 
-                let _ = std::fs::remove_file(&mic_wav);
+                if let Some(mp) = mic_wav {
+                    let _ = std::fs::remove_file(mp);
+                }
                 if let Some(cp) = comp_wav {
                     let _ = std::fs::remove_file(cp);
                 }
@@ -1618,13 +1673,14 @@ fn run_gui() -> Result<(), String> {
                             set_banner(
                                 &w,
                                 if is_bn {
-                                    "কোনো কথা শোনা যায়নি — মাইক্রোফোন পরীক্ষা করে আবার চেষ্টা করো।"
+                                    "কোনো কথা শোনা যায়নি — উপর থেকে সঠিক মাইক্রোফোন বেছে আবার চেষ্টা করো।"
                                 } else {
-                                    "No speech detected — check your microphone and try again."
+                                    "No speech detected — pick your working microphone above and try again."
                                 },
                                 true,
                             );
                         }
+                        restart_mic_monitor(&mon_c, &set_c);
                     });
                     return;
                 }
@@ -1634,7 +1690,7 @@ fn run_gui() -> Result<(), String> {
                         &title,
                         dur_ms,
                         "recording",
-                        mic_flac.as_deref(),
+                        primary_flac.as_deref(),
                         comp_flac.as_deref(),
                         &paragraphs,
                     )
@@ -1667,7 +1723,7 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // On-demand language download callback with INLINE row progress (zero ugly raw banner!)
+    // On-demand language download callback with INLINE row progress
     {
         let mdir_c = mdir.clone();
         let engine_c = Arc::clone(&engine);
@@ -1831,16 +1887,15 @@ fn run_gui() -> Result<(), String> {
         });
     }
 
-    // Settings callbacks (every single one wired & functional!)
-    {
+    // Custom Hotkey Set & Interactive Key Capture
+    let apply_hotkey = {
         let settings = Arc::clone(&settings);
         let platform = Arc::clone(&platform);
         let hotkey_guard = Arc::clone(&hotkey_guard);
         let toggle_cb = Arc::clone(&trigger_dictation_toggle);
         let ui_w = ui.as_weak();
-        ui.on_set_hotkey(move |hotkey| {
-            let hk = hotkey.to_string();
-            // Drop old hotkey listener first so Windows releases the shortcut cleanly.
+
+        Arc::new(move |hk: String| {
             *hotkey_guard.lock().unwrap() = None;
             let cb = Arc::clone(&toggle_cb);
             let reg_res = platform.register_global_hotkey(
@@ -1855,6 +1910,7 @@ fn run_gui() -> Result<(), String> {
                 let _ = s.save(&settings_path());
             }
             if let Some(w) = ui_w.upgrade() {
+                w.set_capturing_hotkey(false);
                 w.set_hotkey_setting(SharedString::from(hk.as_str()));
                 w.set_hotkey_label(SharedString::from(hk.replace('+', " ")));
                 match reg_res {
@@ -1871,28 +1927,46 @@ fn run_gui() -> Result<(), String> {
                     }
                 }
             }
+        })
+    };
+
+    {
+        let apply = Arc::clone(&apply_hotkey);
+        ui.on_set_hotkey(move |hotkey| {
+            apply(hotkey.to_string());
         });
     }
 
     {
-        let settings = Arc::clone(&settings);
-        let tw_w = thread_weak_for_dict.clone();
-        let platform = Arc::clone(&platform);
-        ui.on_toggle_thread(move |on| {
-            {
-                let mut s = settings.lock().unwrap();
-                s.show_thread = on;
-                let _ = s.save(&settings_path());
-            }
-            if let Some(ref tw_weak) = tw_w
-                && let Some(tw) = tw_weak.upgrade()
-            {
-                if on {
-                    position_and_show_thread(&tw, platform.as_ref().as_ref());
-                } else {
-                    let _ = tw.hide();
+        let apply = Arc::clone(&apply_hotkey);
+        let ui_w = ui.as_weak();
+        ui.on_capture_hotkey_pressed(move |ctrl, alt, shift, key_text| {
+            let Some(key_name) = normalize_captured_key(key_text.as_str()) else {
+                return;
+            };
+            let is_fn = key_name.starts_with('F') && key_name.len() >= 2;
+            if !is_fn && !ctrl && !alt && !shift {
+                if let Some(w) = ui_w.upgrade() {
+                    w.set_hotkey_status(SharedString::from(if w.get_is_bangla() {
+                        "Ctrl, Alt বা Shift এর সাথে একটা কী চাপো (অথবা F1–F12)।"
+                    } else {
+                        "Include Ctrl, Alt, or Shift with your key (or press F1–F12)."
+                    }));
                 }
+                return;
             }
+            let mut parts: Vec<&str> = Vec::new();
+            if ctrl {
+                parts.push("Ctrl");
+            }
+            if alt {
+                parts.push("Alt");
+            }
+            if shift {
+                parts.push("Shift");
+            }
+            parts.push(&key_name);
+            apply(parts.join("+"));
         });
     }
 
@@ -1955,9 +2029,15 @@ fn run_gui() -> Result<(), String> {
                 let msg = match check_for_updates() {
                     Ok(info) if info.is_newer => {
                         if is_bn {
-                            format!("নতুন সংস্করণ পাওয়া গেছে: {} — GitHub বাটনে ক্লিক করে নামাও।", info.latest_tag)
+                            format!(
+                                "নতুন সংস্করণ পাওয়া গেছে: {} — GitHub বাটনে ক্লিক করে নামাও।",
+                                info.latest_tag
+                            )
                         } else {
-                            format!("Update available: {} — click GitHub to download.", info.latest_tag)
+                            format!(
+                                "Update available: {} — click GitHub to download.",
+                                info.latest_tag
+                            )
                         }
                     }
                     Ok(info) => {
@@ -1965,13 +2045,6 @@ fn run_gui() -> Result<(), String> {
                             format!("তুমি সর্বশেষ সংস্করণেই আছো ({}) ✓", info.latest_tag)
                         } else {
                             format!("You are up to date ({}) ✓", info.latest_tag)
-                        }
-                    }
-                    Err(code) if code == "rate_limited" => {
-                        if is_bn {
-                            "GitHub এ এখন সীমা পূর্ণ — ডান পাশের GitHub বাটনে ক্লিক করে দেখো।".to_string()
-                        } else {
-                            "GitHub API rate limit reached — click GitHub to view releases.".to_string()
                         }
                     }
                     Err(_) => {
@@ -2003,6 +2076,62 @@ fn run_gui() -> Result<(), String> {
 }
 
 // ==================== HELPER FUNCTIONS ====================
+
+fn normalize_captured_key(raw: &str) -> Option<String> {
+    let ch = raw.chars().next()?;
+    match ch {
+        ' ' => Some("Space".to_string()),
+        '\t' => Some("Tab".to_string()),
+        // Slint special Function keys (Unicode Private Use Area F704..F70F)
+        '\u{f704}' => Some("F1".to_string()),
+        '\u{f705}' => Some("F2".to_string()),
+        '\u{f706}' => Some("F3".to_string()),
+        '\u{f707}' => Some("F4".to_string()),
+        '\u{f708}' => Some("F5".to_string()),
+        '\u{f709}' => Some("F6".to_string()),
+        '\u{f70a}' => Some("F7".to_string()),
+        '\u{f70b}' => Some("F8".to_string()),
+        '\u{f70c}' => Some("F9".to_string()),
+        '\u{f70d}' => Some("F10".to_string()),
+        '\u{f70e}' => Some("F11".to_string()),
+        '\u{f70f}' => Some("F12".to_string()),
+        c if c.is_ascii_alphanumeric() => Some(c.to_ascii_uppercase().to_string()),
+        _ => None,
+    }
+}
+
+fn refresh_microphones_ui(ui: &MainWindow, settings: &Arc<Mutex<AppSettings>>) {
+    let mics = list_microphones();
+    let names: Vec<SharedString> = mics.iter().map(|m| SharedString::from(m.name.as_str())).collect();
+    let saved = settings.lock().unwrap().selected_mic.clone();
+
+    let active_name = if !saved.is_empty() && mics.iter().any(|m| m.name == saved) {
+        Some(saved)
+    } else {
+        default_microphone_name().or_else(|| mics.first().map(|m| m.name.clone()))
+    };
+
+    ui.set_mic_devices(ModelRc::from(Rc::new(VecModel::from(names))));
+    if let Some(name) = active_name {
+        ui.set_mic_available(true);
+        ui.set_active_mic_name(SharedString::from(name));
+    } else {
+        ui.set_mic_available(false);
+        ui.set_active_mic_name(SharedString::from(""));
+    }
+}
+
+fn restart_mic_monitor(
+    mic_monitor: &Arc<Mutex<Option<MicLevelMonitor>>>,
+    settings: &Arc<Mutex<AppSettings>>,
+) {
+    *mic_monitor.lock().unwrap() = None;
+    let pref = settings.lock().unwrap().selected_mic.clone();
+    let pref_opt = (!pref.is_empty()).then_some(pref.as_str());
+    if let Ok(mon) = MicLevelMonitor::start(pref_opt) {
+        *mic_monitor.lock().unwrap() = Some(mon);
+    }
+}
 
 fn set_banner(ui: &MainWindow, msg: &str, is_error: bool) {
     ui.set_status_banner(SharedString::from(msg));
@@ -2072,15 +2201,6 @@ fn model_stage_label(is_bn: bool, code: &str) -> String {
             }
         }
     }
-}
-
-fn position_and_show_thread(tw: &ThreadWindow, platform: &dyn Platform) {
-    let screen = platform.primary_screen_size();
-    let x = (screen.x + screen.width - 18).max(0);
-    let y = screen.y + ((screen.height as f32) * 0.40) as i32;
-    tw.window().set_position(PhysicalPosition::new(x, y));
-    let _ = tw.show();
-    platform.prepare_overlay_by_title("Shuno Thread");
 }
 
 fn compute_slate_position(
@@ -2237,7 +2357,6 @@ fn finish_dictation_session(
     platform: Arc<Box<dyn Platform>>,
     ui_w: slint::Weak<MainWindow>,
     ov_w: Option<slint::Weak<OverlayWindow>>,
-    tw_w: Option<slint::Weak<ThreadWindow>>,
     hide_dl: Arc<Mutex<Option<Instant>>>,
 ) {
     let Some(sess) = active_dict.lock().unwrap().take() else {
@@ -2254,13 +2373,7 @@ fn finish_dictation_session(
     };
 
     let ov_writing = ov_w.clone();
-    let tw_writing = tw_w.clone();
     let _ = slint::invoke_from_event_loop(move || {
-        if let Some(ref tw_weak) = tw_writing
-            && let Some(tw) = tw_weak.upgrade()
-        {
-            tw.set_listening(false);
-        }
         if let Some(ref ov_weak) = ov_writing
             && let Some(ow) = ov_weak.upgrade()
         {
@@ -2275,7 +2388,6 @@ fn finish_dictation_session(
             .and_then(|g| g.list_my_words().ok())
             .unwrap_or_default();
 
-        // Single-language fast path uses live draft when ready; otherwise runs final WAV pass.
         let final_text = if should_use_fast_path(&speech_mode) && !live_draft.trim().is_empty() {
             live_draft.trim().to_string()
         } else {
@@ -2296,9 +2408,9 @@ fn finish_dictation_session(
                 {
                     ow.set_state_kind(SharedString::from("problem"));
                     ow.set_banner_text(SharedString::from(if is_bn {
-                        "কথা শোনা যায়নি"
+                        "কথা শোনা যায়নি — Settings থেকে সঠিক মাইক বেছে নাও"
                     } else {
-                        "I could not hear you"
+                        "No speech heard — pick your mic in Settings"
                     }));
                 }
             });
@@ -2573,7 +2685,6 @@ fn load_transcript_into_ui(
         .collect();
     ui.set_open_paragraphs(ModelRc::from(Rc::new(VecModel::from(ui_paras))));
 
-    // Load audio player if audio file exists on disk
     *audio_player.lock().unwrap() = None;
     let mut loaded_audio = false;
     if let Some(ref path_str) = tx.mic_path {

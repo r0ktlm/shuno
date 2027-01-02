@@ -1,6 +1,6 @@
-//! Audio capture (microphone + system loopback), shared recording clock,
-//! multi-format cpal support, live PCM streaming tap, 5-second WAV flushing,
-//! pause/resume, and crash recovery.
+//! Audio capture (selectable microphone + system loopback), live mic level monitor,
+//! shared recording clock, multi-format cpal support, live PCM streaming tap,
+//! 5-second WAV flushing, pause/resume, and crash recovery.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -18,6 +18,7 @@ use crate::audio::import::{TARGET_SAMPLE_RATE, write_wav_header};
 
 pub const DRIFT_CORRECTION_THRESHOLD_MS: i64 = 50;
 pub const WAV_FLUSH_INTERVAL: Duration = Duration::from_secs(5);
+const MIN_RECOVERABLE_WAV_BYTES: u64 = 32_044; // >= 1 second of 16 kHz mono PCM
 
 #[derive(Clone, Debug)]
 pub struct AudioDeviceInfo {
@@ -42,8 +43,6 @@ impl TrackClock {
         }
     }
 
-    /// Compute how many silence samples to prepend to fill gaps (e.g. WASAPI loopback silence)
-    /// or correct drift exceeding 50 ms.
     pub fn gap_samples_before(&mut self, incoming_samples: usize, now: Instant) -> usize {
         let elapsed_ms = now.saturating_duration_since(self.started_at).as_millis() as i64;
         let expected_samples = (elapsed_ms * self.sample_rate as i64) / 1000;
@@ -70,7 +69,7 @@ pub fn default_microphone_name() -> Option<String> {
         .map(|d| d.name().to_string())
 }
 
-/// List available input microphones.
+/// List all available input microphones (default first, deduplicated).
 pub fn list_microphones() -> Vec<AudioDeviceInfo> {
     let host = cpal::default_host();
     let default_name = host
@@ -80,12 +79,15 @@ pub fn list_microphones() -> Vec<AudioDeviceInfo> {
         .unwrap_or_default();
 
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     if let Ok(devices) = host.input_devices() {
         for dev in devices {
             if let Ok(desc) = dev.description() {
                 let name = desc.name().to_string();
-                let is_loopback = name.to_lowercase().contains("monitor")
-                    || name.to_lowercase().contains("loopback");
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                let is_loopback = name.to_lowercase().contains("monitor");
                 if !is_loopback {
                     out.push(AudioDeviceInfo {
                         is_default: name == default_name,
@@ -96,10 +98,38 @@ pub fn list_microphones() -> Vec<AudioDeviceInfo> {
             }
         }
     }
+    out.sort_by_key(|d| (!d.is_default, d.name.to_lowercase()));
     out
 }
 
-/// Scan `work_dir` for unfinished WAV recordings left behind by a crash or power loss.
+/// Resolve a cpal input device by preferred name, falling back to system default.
+pub fn find_input_device(preferred_name: Option<&str>) -> Result<(cpal::Device, String), String> {
+    let host = cpal::default_host();
+    if let Some(wanted) = preferred_name.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok(devices) = host.input_devices()
+    {
+        for dev in devices {
+            if let Ok(desc) = dev.description() {
+                let name = desc.name().to_string();
+                if name == wanted {
+                    return Ok((dev, name));
+                }
+            }
+        }
+    }
+    let dev = host
+        .default_input_device()
+        .ok_or_else(|| "No microphone device found.".to_string())?;
+    let name = dev
+        .description()
+        .ok()
+        .map(|d| d.name().to_string())
+        .unwrap_or_else(|| "Default Microphone".to_string());
+    Ok((dev, name))
+}
+
+/// Scan `work_dir` for real unfinished WAV recordings (> 1 s), automatically cleaning up
+/// empty/tiny leftover files from aborted sessions.
 pub fn find_recoverable_recordings(work_dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(work_dir) else {
         return Vec::new();
@@ -107,13 +137,29 @@ pub fn find_recoverable_recordings(work_dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.extension().and_then(|e| e.to_str()) == Some("wav")
-            && fs::metadata(&p).map(|m| m.len() > 44).unwrap_or(false)
-        {
-            found.push(p);
+        if p.extension().and_then(|e| e.to_str()) == Some("wav") {
+            let len = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            if len >= MIN_RECOVERABLE_WAV_BYTES {
+                found.push(p);
+            } else {
+                let _ = fs::remove_file(&p);
+            }
         }
     }
     found
+}
+
+/// Delete all leftover recovery WAV files in `work_dir`.
+pub fn clear_recoverable_recordings(work_dir: &Path) {
+    let Ok(entries) = fs::read_dir(work_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) == Some("wav") {
+            let _ = fs::remove_file(&p);
+        }
+    }
 }
 
 /// Repair a truncated WAV header by recalculating data size from actual file length.
@@ -255,6 +301,68 @@ fn build_mono_input_stream(
     Ok(stream)
 }
 
+/// Lightweight live microphone level monitor (for testing mic selection in Record / Settings).
+pub struct MicLevelMonitor {
+    rms_bits: Arc<AtomicU32>,
+    stop_flag: Arc<AtomicBool>,
+    _stream: Option<cpal::Stream>,
+}
+
+impl MicLevelMonitor {
+    pub fn start(preferred_mic: Option<&str>) -> Result<Self, String> {
+        let (device, _name) = find_input_device(preferred_mic)?;
+        let config = device
+            .default_input_config()
+            .map_err(|e| format!("Mic config failed: {e}"))?;
+        let rms_bits = Arc::new(AtomicU32::new(0));
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(16);
+        let rms_w = Arc::clone(&rms_bits);
+        let stop_w = Arc::clone(&stop_flag);
+
+        std::thread::Builder::new()
+            .name("shuno-mic-meter".into())
+            .spawn(move || {
+                while let Ok(chunk) = rx.recv() {
+                    if stop_w.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if !chunk.is_empty() {
+                        let sum_sq: f32 = chunk.iter().map(|s| s * s).sum();
+                        let rms = (sum_sq / chunk.len() as f32).sqrt();
+                        rms_w.store(rms.to_bits(), Ordering::Relaxed);
+                    }
+                }
+            })
+            .ok();
+
+        let stream = build_mono_input_stream(
+            &device,
+            &config,
+            tx,
+            Arc::clone(&stop_flag),
+            paused,
+        )?;
+        Ok(Self {
+            rms_bits,
+            stop_flag,
+            _stream: Some(stream),
+        })
+    }
+
+    pub fn current_rms(&self) -> f32 {
+        f32::from_bits(self.rms_bits.load(Ordering::Relaxed))
+    }
+}
+
+impl Drop for MicLevelMonitor {
+    fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        self._stream = None;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_wav_writer(
     name: &'static str,
@@ -320,7 +428,6 @@ fn spawn_wav_writer(
                 let _ = wav_file.write_all(&bytes);
                 samples_written.store(total_samples as u64, Ordering::Relaxed);
 
-                // Push ~320 ms (5120 samples at 16 kHz) batches to live recognizer.
                 if let Some(ref ltx) = live_tx
                     && live_accum.len() >= 5120
                 {
@@ -350,14 +457,15 @@ fn spawn_wav_writer(
         .map_err(|e| format!("spawn writer: {e}"))
 }
 
-/// Handle to an active microphone (+ optional computer audio loopback) recording.
+/// Handle to an active microphone and/or computer-audio loopback recording.
 pub struct ActiveRecorder {
     stop_flag: Arc<AtomicBool>,
     paused_flag: Arc<AtomicBool>,
     mic_rms_bits: Arc<AtomicU32>,
     comp_rms_bits: Arc<AtomicU32>,
     mic_samples: Arc<AtomicU64>,
-    wav_path: PathBuf,
+    comp_samples: Arc<AtomicU64>,
+    mic_wav_path: Option<PathBuf>,
     computer_wav_path: Option<PathBuf>,
     started_at: Instant,
     paused_accum: Duration,
@@ -371,81 +479,114 @@ pub struct ActiveRecorder {
 impl ActiveRecorder {
     /// Start recording from the default microphone to `wav_path`.
     pub fn start_mic(wav_path: PathBuf) -> Result<Self, String> {
-        Self::start_with_options(wav_path, None, None)
+        Self::start_configured(Some(wav_path), None, None, None)
     }
 
-    /// Start recording with optional computer-audio loopback track and optional live 16 kHz PCM tap.
-    pub fn start_with_options(
-        wav_path: PathBuf,
+    /// Start recording with selectable microphone, optional mic track, optional computer loopback track,
+    /// and optional live 16 kHz PCM streaming channel.
+    pub fn start_configured(
+        mic_wav_path: Option<PathBuf>,
+        preferred_mic: Option<&str>,
         computer_wav_path: Option<PathBuf>,
         live_tx: Option<SyncSender<Vec<i16>>>,
     ) -> Result<Self, String> {
-        let host = cpal::default_host();
-        let device = host
-            .default_input_device()
-            .ok_or_else(|| "No microphone device found.".to_string())?;
-        let config = device
-            .default_input_config()
-            .map_err(|e| format!("Microphone unavailable: {e}"))?;
+        if mic_wav_path.is_none() && computer_wav_path.is_none() {
+            return Err("Select at least one audio source (microphone or computer sound).".into());
+        }
 
+        let host = cpal::default_host();
         let stop_flag = Arc::new(AtomicBool::new(false));
         let paused_flag = Arc::new(AtomicBool::new(false));
         let mic_rms_bits = Arc::new(AtomicU32::new(0));
         let comp_rms_bits = Arc::new(AtomicU32::new(0));
         let mic_samples = Arc::new(AtomicU64::new(0));
+        let comp_samples = Arc::new(AtomicU64::new(0));
 
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(64);
-        let mic_writer = spawn_wav_writer(
-            "shuno-mic-writer",
-            wav_path.clone(),
-            config.sample_rate(),
-            rx,
-            Arc::clone(&stop_flag),
-            Arc::clone(&mic_rms_bits),
-            Arc::clone(&mic_samples),
-            live_tx,
-            false,
-        )?;
+        let mut mic_stream = None;
+        let mut mic_writer = None;
+        let mut active_mic_path = None;
+        let mut remaining_live_tx = live_tx;
 
-        let mic_stream = build_mono_input_stream(
-            &device,
-            &config,
-            tx,
-            Arc::clone(&stop_flag),
-            Arc::clone(&paused_flag),
-        )?;
+        if let Some(m_path) = mic_wav_path {
+            let (device, _name) = find_input_device(preferred_mic)?;
+            let config = device
+                .default_input_config()
+                .map_err(|e| format!("Microphone unavailable: {e}"))?;
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(64);
+            let writer = spawn_wav_writer(
+                "shuno-mic-writer",
+                m_path.clone(),
+                config.sample_rate(),
+                rx,
+                Arc::clone(&stop_flag),
+                Arc::clone(&mic_rms_bits),
+                Arc::clone(&mic_samples),
+                remaining_live_tx.take(),
+                false,
+            )?;
+            let stream = build_mono_input_stream(
+                &device,
+                &config,
+                tx,
+                Arc::clone(&stop_flag),
+                Arc::clone(&paused_flag),
+            )?;
+            mic_stream = Some(stream);
+            mic_writer = Some(writer);
+            active_mic_path = Some(m_path);
+        }
 
-        // Optional computer-sound loopback capture (WASAPI loopback on Windows).
         let mut comp_stream = None;
         let mut comp_writer = None;
         let mut active_comp_path = None;
 
-        if let Some(comp_path) = computer_wav_path
-            && let Some(out_dev) = host.default_output_device()
-            && let Ok(out_cfg) = out_dev.default_output_config()
-        {
-            let (ctx, crx) = std::sync::mpsc::sync_channel::<Vec<f32>>(64);
-            let comp_samples = Arc::new(AtomicU64::new(0));
-            if let Ok(stream) = build_mono_input_stream(
-                &out_dev,
-                &out_cfg,
-                ctx,
-                Arc::clone(&stop_flag),
-                Arc::clone(&paused_flag),
-            ) && let Ok(handle) = spawn_wav_writer(
-                "shuno-comp-writer",
-                comp_path.clone(),
-                out_cfg.sample_rate(),
-                crx,
-                Arc::clone(&stop_flag),
-                Arc::clone(&comp_rms_bits),
-                comp_samples,
-                None,
-                true,
-            ) {
-                comp_stream = Some(stream);
-                comp_writer = Some(handle);
-                active_comp_path = Some(comp_path);
+        if let Some(comp_path) = computer_wav_path {
+            let out_dev = host
+                .default_output_device()
+                .ok_or_else(|| "No audio output device found for computer sound capture.".to_string());
+            match out_dev.and_then(|d| {
+                d.default_output_config()
+                    .map(|c| (d, c))
+                    .map_err(|e| format!("Computer audio config failed: {e}"))
+            }) {
+                Ok((out_dev, out_cfg)) => {
+                    let (ctx, crx) = std::sync::mpsc::sync_channel::<Vec<f32>>(64);
+                    match build_mono_input_stream(
+                        &out_dev,
+                        &out_cfg,
+                        ctx,
+                        Arc::clone(&stop_flag),
+                        Arc::clone(&paused_flag),
+                    ) {
+                        Ok(stream) => {
+                            let writer = spawn_wav_writer(
+                                "shuno-comp-writer",
+                                comp_path.clone(),
+                                out_cfg.sample_rate(),
+                                crx,
+                                Arc::clone(&stop_flag),
+                                Arc::clone(&comp_rms_bits),
+                                Arc::clone(&comp_samples),
+                                remaining_live_tx.take(),
+                                true,
+                            )?;
+                            comp_stream = Some(stream);
+                            comp_writer = Some(writer);
+                            active_comp_path = Some(comp_path);
+                        }
+                        Err(e) => {
+                            if active_mic_path.is_none() {
+                                return Err(format!("Computer audio loopback failed: {e}"));
+                            }
+                            tracing::warn!("Computer loopback unavailable, continuing with mic only: {e}");
+                        }
+                    }
+                }
+                Err(e) => {
+                    if active_mic_path.is_none() {
+                        return Err(e);
+                    }
+                }
             }
         }
 
@@ -455,14 +596,15 @@ impl ActiveRecorder {
             mic_rms_bits,
             comp_rms_bits,
             mic_samples,
-            wav_path,
+            comp_samples,
+            mic_wav_path: active_mic_path,
             computer_wav_path: active_comp_path,
             started_at: Instant::now(),
             paused_accum: Duration::ZERO,
             paused_since: None,
-            _mic_stream: Some(mic_stream),
+            _mic_stream: mic_stream,
             _comp_stream: comp_stream,
-            mic_writer: Some(mic_writer),
+            mic_writer,
             comp_writer,
         })
     }
@@ -509,19 +651,21 @@ impl ActiveRecorder {
     }
 
     pub fn recorded_duration_ms(&self) -> u32 {
-        let samples = self.mic_samples.load(Ordering::Relaxed);
+        let samples = self
+            .mic_samples
+            .load(Ordering::Relaxed)
+            .max(self.comp_samples.load(Ordering::Relaxed));
         ((samples * 1000) / TARGET_SAMPLE_RATE as u64) as u32
     }
 
     pub fn stop(self) -> PathBuf {
-        let (mic, _comp) = self.stop_tracks();
-        mic
+        let (mic, comp) = self.stop_tracks();
+        mic.or(comp).unwrap_or_default()
     }
 
-    /// Stop recording, flush WAV headers completely, and return `(mic_wav, optional_computer_wav)`.
-    pub fn stop_tracks(mut self) -> (PathBuf, Option<PathBuf>) {
+    /// Stop recording, flush WAV headers completely, and return `(optional_mic_wav, optional_computer_wav)`.
+    pub fn stop_tracks(mut self) -> (Option<PathBuf>, Option<PathBuf>) {
         self.stop_flag.store(true, Ordering::Relaxed);
-        // Drop streams first so the senders close and writer threads finish cleanly.
         self._mic_stream = None;
         self._comp_stream = None;
         if let Some(h) = self.mic_writer.take() {
@@ -530,7 +674,7 @@ impl ActiveRecorder {
         if let Some(h) = self.comp_writer.take() {
             let _ = h.join();
         }
-        (self.wav_path, self.computer_wav_path)
+        (self.mic_wav_path, self.computer_wav_path)
     }
 }
 

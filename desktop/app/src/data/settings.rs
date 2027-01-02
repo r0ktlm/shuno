@@ -54,6 +54,10 @@ pub struct AppSettings {
     pub keep_dictated: bool,
     /// Keep FLAC audio after transcription finishes.
     pub keep_audio: bool,
+    /// Preferred input microphone name (empty = system default).
+    pub selected_mic: String,
+    /// Recording audio source mode: "mic" | "both" | "computer".
+    pub audio_source_mode: String,
     /// Start Shuno with the computer.
     pub autostart: bool,
     /// Include timestamps when exporting.
@@ -80,6 +84,8 @@ impl Default for AppSettings {
             thread_pos: 0.40,
             keep_dictated: false,
             keep_audio: true,
+            selected_mic: String::new(),
+            audio_source_mode: "mic".to_string(),
             autostart: false,
             export_times: true,
             export_names: true,

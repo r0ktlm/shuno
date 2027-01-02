@@ -62,7 +62,19 @@ impl DesktopEngine {
                 })
             }
             other => {
-                // Look for `<other>.tzf` in models_dir.
+                // Resolve exact packed filename from the full TinyASR catalog (e.g. hi -> hi-mr-ur.tzf).
+                if let Some(item) = crate::data::languages::default_languages(&self.models_dir)
+                    .into_iter()
+                    .find(|l| l.code.eq_ignore_ascii_case(other))
+                {
+                    let candidate = self.models_dir.join(&item.file_name);
+                    if candidate.is_file() {
+                        return Ok(LanguageMode::Fixed {
+                            code: item.code,
+                            model_path: candidate.to_string_lossy().into_owned(),
+                        });
+                    }
+                }
                 let candidate = self.models_dir.join(format!("{other}.tzf"));
                 if candidate.is_file() {
                     Ok(LanguageMode::Fixed {

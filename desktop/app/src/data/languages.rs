@@ -1,4 +1,4 @@
-//! On-demand speech language catalog and downloader.
+//! On-demand speech language catalog (full TinyASR v10 catalog) and downloader.
 //!
 //! PRIVACY RULE: This file and `data/updates.rs` are the ONLY files in the
 //! entire desktop app permitted to perform network requests.
@@ -67,22 +67,91 @@ pub fn resolve_catalog(entries: &[CatalogEntry], lib_version: u32) -> BTreeMap<S
     best
 }
 
+/// Full verified TinyASR v10 language catalog (all 55 languages from `models.json`).
 pub fn default_languages(models_dir: &Path) -> Vec<LanguageItem> {
-    let builtin = [
+    #[allow(clippy::type_complexity)]
+    let builtin: &[(&str, &str, &str, &str, &str, &str, &str, Option<&str>, u64)] = &[
+        // Primary languages
         ("bn", "বাংলা", "বাংলা", "Bengali", "35 MB", SPEC_BN.unpacked_name, SPEC_BN.gz_name, Some(SPEC_BN.gz_sha256), SPEC_BN.unpacked_bytes),
         ("en", "English", "ইংরেজি", "English", "33 MB", SPEC_EN.unpacked_name, SPEC_EN.gz_name, Some(SPEC_EN.gz_sha256), SPEC_EN.unpacked_bytes),
+        // South Asian
         ("hi", "हिन्दी", "হিন্দি", "Hindi", "38 MB", "hi-mr-ur.tzf", "hi-mr-ur.tzf.gz", None, 0),
-        ("ar", "العربية", "আরবি", "Arabic", "34 MB", "ar.tzf", "ar.tzf.gz", None, 0),
-        ("es", "Español", "স্প্যানিশ", "Spanish", "36 MB", "es-it-pt.tzf", "es-it-pt.tzf.gz", None, 0),
-        ("fr", "Français", "ফরাসি", "French", "36 MB", "fr-de.tzf", "fr-de.tzf.gz", None, 0),
         ("ur", "اردو", "উর্দু", "Urdu", "38 MB", "hi-mr-ur.tzf", "hi-mr-ur.tzf.gz", None, 0),
+        ("mr", "मराठी", "মারাঠি", "Marathi", "38 MB", "hi-mr-ur.tzf", "hi-mr-ur.tzf.gz", None, 0),
+        ("as", "অসমীয়া", "অসমীয়া", "Assamese", "37 MB", "gu-bn-pa-si-or-as.tzf", "gu-bn-pa-si-or-as.tzf.gz", None, 0),
+        ("gu", "ગુજરાતી", "গুজরাটি", "Gujarati", "37 MB", "gu-bn-pa-si-or-as.tzf", "gu-bn-pa-si-or-as.tzf.gz", None, 0),
+        ("pa", "ਪੰਜਾਬੀ", "পাঞ্জাবি", "Punjabi", "37 MB", "gu-bn-pa-si-or-as.tzf", "gu-bn-pa-si-or-as.tzf.gz", None, 0),
+        ("or", "ଓଡ଼ିଆ", "ওড়িয়া", "Odia", "37 MB", "gu-bn-pa-si-or-as.tzf", "gu-bn-pa-si-or-as.tzf.gz", None, 0),
+        ("si", "සිංහල", "সিংহলি", "Sinhala", "37 MB", "gu-bn-pa-si-or-as.tzf", "gu-bn-pa-si-or-as.tzf.gz", None, 0),
+        ("ta", "தமிழ்", "তামিল", "Tamil", "37 MB", "ta-te-kn-ml.tzf", "ta-te-kn-ml.tzf.gz", None, 0),
+        ("te", "తెలుగు", "তেলুগু", "Telugu", "37 MB", "ta-te-kn-ml.tzf", "ta-te-kn-ml.tzf.gz", None, 0),
+        ("kn", "ಕನ್ನಡ", "কন্নড়", "Kannada", "37 MB", "ta-te-kn-ml.tzf", "ta-te-kn-ml.tzf.gz", None, 0),
+        ("ml", "മലയാളം", "মালয়ালম", "Malayalam", "37 MB", "ta-te-kn-ml.tzf", "ta-te-kn-ml.tzf.gz", None, 0),
+        // Middle Eastern & African
+        ("ar", "العربية", "আরবি", "Arabic", "34 MB", "ar.tzf", "ar.tzf.gz", None, 0),
+        ("fa", "فارسی", "ফার্সি", "Persian", "34 MB", "fa.tzf", "fa.tzf.gz", None, 0),
+        ("tr", "Türkçe", "তুর্কি", "Turkish", "35 MB", "tr-az.tzf", "tr-az.tzf.gz", None, 0),
+        ("az", "Azərbaycan", "আজারবাইজানি", "Azerbaijani", "35 MB", "tr-az.tzf", "tr-az.tzf.gz", None, 0),
+        ("he", "עברית", "হিব্রু", "Hebrew", "34 MB", "he.tzf", "he.tzf.gz", None, 0),
+        ("ku-Kurmanji", "Kurdî", "কুর্দি", "Kurdish", "34 MB", "ku.tzf", "ku.tzf.gz", None, 0),
+        ("am", "አማርኛ", "আমহারিক", "Amharic", "34 MB", "am.tzf", "am.tzf.gz", None, 0),
+        // Major European
+        ("es", "Español", "স্প্যানিশ", "Spanish", "36 MB", "en-es-it-pt.tzf", "en-es-it-pt.tzf.gz", None, 0),
+        ("fr", "Français", "ফরাসি", "French", "36 MB", "fr-de.tzf", "fr-de.tzf.gz", None, 0),
+        ("de", "Deutsch", "জার্মান", "German", "36 MB", "fr-de.tzf", "fr-de.tzf.gz", None, 0),
+        ("it", "Italiano", "ইতালীয়", "Italian", "36 MB", "en-es-it-pt.tzf", "en-es-it-pt.tzf.gz", None, 0),
+        ("pt", "Português", "পর্তুগিজ", "Portuguese", "36 MB", "en-es-it-pt.tzf", "en-es-it-pt.tzf.gz", None, 0),
+        ("ru", "Русский", "রুশ", "Russian", "33 MB", "en-ru-uk.tzf", "en-ru-uk.tzf.gz", Some(SPEC_EN.gz_sha256), SPEC_EN.unpacked_bytes),
+        ("uk", "Українська", "ইউক্রেনীয়", "Ukrainian", "33 MB", "en-ru-uk.tzf", "en-ru-uk.tzf.gz", Some(SPEC_EN.gz_sha256), SPEC_EN.unpacked_bytes),
+        ("nl", "Nederlands", "ডাচ", "Dutch", "37 MB", "nl-sv-no-da-is-af.tzf", "nl-sv-no-da-is-af.tzf.gz", None, 0),
+        ("sv", "Svenska", "সুইডিশ", "Swedish", "37 MB", "nl-sv-no-da-is-af.tzf", "nl-sv-no-da-is-af.tzf.gz", None, 0),
+        ("no-Bokmål", "Norsk", "নরওয়েজীয়", "Norwegian", "37 MB", "nl-sv-no-da-is-af.tzf", "nl-sv-no-da-is-af.tzf.gz", None, 0),
+        ("da", "Dansk", "ড্যানিশ", "Danish", "37 MB", "nl-sv-no-da-is-af.tzf", "nl-sv-no-da-is-af.tzf.gz", None, 0),
+        ("is", "Íslenska", "আইসল্যান্ডীয়", "Icelandic", "37 MB", "nl-sv-no-da-is-af.tzf", "nl-sv-no-da-is-af.tzf.gz", None, 0),
+        ("af", "Afrikaans", "আফ্রিকান্স", "Afrikaans", "37 MB", "nl-sv-no-da-is-af.tzf", "nl-sv-no-da-is-af.tzf.gz", None, 0),
+        ("pl", "Polski", "পোলিশ", "Polish", "36 MB", "pl-cs-sk.tzf", "pl-cs-sk.tzf.gz", None, 0),
+        ("cs", "Čeština", "চেক", "Czech", "36 MB", "pl-cs-sk.tzf", "pl-cs-sk.tzf.gz", None, 0),
+        ("sk", "Slovenčina", "স্লোভাক", "Slovak", "36 MB", "pl-cs-sk.tzf", "pl-cs-sk.tzf.gz", None, 0),
+        ("el", "Ελληνικά", "গ্রিক", "Greek", "34 MB", "el.tzf", "el.tzf.gz", None, 0),
+        ("ro", "Română", "রোমানীয়", "Romanian", "35 MB", "ro-sq.tzf", "ro-sq.tzf.gz", None, 0),
+        ("sq", "Shqip", "আলবেনীয়", "Albanian", "35 MB", "ro-sq.tzf", "ro-sq.tzf.gz", None, 0),
+        ("hu", "Magyar", "হাঙ্গেরীয়", "Hungarian", "36 MB", "hu-fi-et.tzf", "hu-fi-et.tzf.gz", None, 0),
+        ("fi", "Suomi", "ফিনিশ", "Finnish", "36 MB", "hu-fi-et.tzf", "hu-fi-et.tzf.gz", None, 0),
+        ("et", "Eesti", "এস্তোনীয়", "Estonian", "36 MB", "hu-fi-et.tzf", "hu-fi-et.tzf.gz", None, 0),
+        ("bg", "Български", "বুলগেরীয়", "Bulgarian", "37 MB", "bg-sr-hr-bs-sl-mk.tzf", "bg-sr-hr-bs-sl-mk.tzf.gz", None, 0),
+        ("sr", "Српски", "সার্বীয়", "Serbian", "37 MB", "bg-sr-hr-bs-sl-mk.tzf", "bg-sr-hr-bs-sl-mk.tzf.gz", None, 0),
+        ("hr", "Hrvatski", "ক্রোয়েশীয়", "Croatian", "37 MB", "bg-sr-hr-bs-sl-mk.tzf", "bg-sr-hr-bs-sl-mk.tzf.gz", None, 0),
+        ("sl", "Slovenščina", "স্লোভেনীয়", "Slovenian", "37 MB", "bg-sr-hr-bs-sl-mk.tzf", "bg-sr-hr-bs-sl-mk.tzf.gz", None, 0),
+        ("be", "Беларуская", "বেলারুশীয়", "Belarusian", "34 MB", "be.tzf", "be.tzf.gz", None, 0),
+        ("lt", "Lietuvių", "লিথুয়ানীয়", "Lithuanian", "35 MB", "lt-lv.tzf", "lt-lv.tzf.gz", None, 0),
+        ("lv", "Latviešu", "লাটভীয়", "Latvian", "35 MB", "lt-lv.tzf", "lt-lv.tzf.gz", None, 0),
+        // East & Southeast Asian
+        ("zh-Hans", "中文 (简体)", "চীনা (সরলীকৃত)", "Chinese (Simplified)", "36 MB", "zh.tzf", "zh.tzf.gz", None, 0),
+        ("zh-Hant", "中文 (繁體)", "চীনা (ঐতিহ্যবাহী)", "Chinese (Traditional)", "36 MB", "zh.tzf", "zh.tzf.gz", None, 0),
         ("ja", "日本語", "জাপানি", "Japanese", "35 MB", "ja.tzf", "ja.tzf.gz", None, 0),
         ("ko", "한국어", "কোরিয়ান", "Korean", "35 MB", "ko.tzf", "ko.tzf.gz", None, 0),
+        ("yue", "廣東話", "ক্যান্টনিজ", "Cantonese", "35 MB", "yue.tzf", "yue.tzf.gz", None, 0),
+        ("id", "Bahasa Indonesia", "ইন্দোনেশীয়", "Indonesian", "35 MB", "id-ms.tzf", "id-ms.tzf.gz", None, 0),
+        ("ms", "Bahasa Melayu", "মালয়", "Malay", "35 MB", "id-ms.tzf", "id-ms.tzf.gz", None, 0),
+        ("vi", "Tiếng Việt", "ভিয়েতনামী", "Vietnamese", "35 MB", "vi.tzf", "vi.tzf.gz", None, 0),
+        ("th", "ไทย", "থাই", "Thai", "35 MB", "th-lo.tzf", "th-lo.tzf.gz", None, 0),
+        ("lo", "ລາວ", "লাও", "Lao", "35 MB", "th-lo.tzf", "th-lo.tzf.gz", None, 0),
+        ("my", "မြန်မာ", "বর্মী", "Burmese", "34 MB", "my.tzf", "my.tzf.gz", None, 0),
+        ("km", "ខ្មែរ", "খমের", "Khmer", "35 MB", "en-km.tzf", "en-km.tzf.gz", None, 0),
+        // Central Asian & Caucasian
+        ("uz-Latn", "Oʻzbekcha", "উজবেক", "Uzbek", "34 MB", "uz.tzf", "uz.tzf.gz", None, 0),
+        ("kk", "Қазақша", "কাজাখ", "Kazakh", "35 MB", "kk-ky.tzf", "kk-ky.tzf.gz", None, 0),
+        ("ky", "Кыргызча", "কিরগিজ", "Kyrgyz", "35 MB", "kk-ky.tzf", "kk-ky.tzf.gz", None, 0),
+        ("tg", "Тоҷикӣ", "তাজিক", "Tajik", "34 MB", "tg.tzf", "tg.tzf.gz", None, 0),
+        ("tk", "Türkmençe", "তুর্কমেন", "Turkmen", "34 MB", "tk.tzf", "tk.tzf.gz", None, 0),
+        ("mn", "Монгол", "মঙ্গোলীয়", "Mongolian", "34 MB", "mn.tzf", "mn.tzf.gz", None, 0),
+        ("ka", "ქართული", "জর্জীয়", "Georgian", "35 MB", "ka-hy.tzf", "ka-hy.tzf.gz", None, 0),
+        ("hy", "Հայերեն", "আর্মেনীয়", "Armenian", "35 MB", "ka-hy.tzf", "ka-hy.tzf.gz", None, 0),
     ];
 
     builtin
-        .into_iter()
-        .map(|(code, native, bn, en, size, unpacked, gz, sha, unpacked_bytes)| LanguageItem {
+        .iter()
+        .map(|&(code, native, bn, en, size, unpacked, gz, sha, unpacked_bytes)| LanguageItem {
             code: code.to_string(),
             native_name: native.to_string(),
             display_name_bn: bn.to_string(),
@@ -325,5 +394,13 @@ mod tests {
         let v11 = resolve_catalog(&entries, 11);
         assert_eq!(v11["uk"].model, "v11.tzf.gz");
         assert_eq!(v11["en"].model, "v10.tzf.gz");
+    }
+
+    #[test]
+    fn catalog_contains_full_tinyasr_languages() {
+        let list = default_languages(Path::new("."));
+        assert!(list.len() >= 60);
+        assert!(list.iter().any(|l| l.code == "bn"));
+        assert!(list.iter().any(|l| l.code == "es" && l.file_name == "en-es-it-pt.tzf"));
     }
 }

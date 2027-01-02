@@ -16,14 +16,15 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
     KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
-    RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_F8, VK_F9, VK_SHIFT,
-    VK_SPACE, VK_V, VK_Z,
+    RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_F1, VK_F2, VK_F3,
+    VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_SHIFT, VK_SPACE, VK_TAB,
+    VK_V, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GUITHREADINFO, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo,
     GetSystemMetrics, GetWindowLongW, GetWindowThreadProcessId, HWND_TOPMOST, MSG, PM_REMOVE,
     PeekMessageW, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongW,
-    SetWindowPos, WM_HOTKEY, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SetWindowPos, WM_HOTKEY, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::PCWSTR;
 
@@ -118,8 +119,19 @@ fn parse_windows_hotkey(hotkey: &str) -> (HOT_KEY_MODIFIERS, u32) {
             "alt" => mods |= MOD_ALT,
             "shift" => mods |= MOD_SHIFT,
             "space" => vk = VK_SPACE.0 as u32,
+            "tab" => vk = VK_TAB.0 as u32,
+            "f1" => vk = VK_F1.0 as u32,
+            "f2" => vk = VK_F2.0 as u32,
+            "f3" => vk = VK_F3.0 as u32,
+            "f4" => vk = VK_F4.0 as u32,
+            "f5" => vk = VK_F5.0 as u32,
+            "f6" => vk = VK_F6.0 as u32,
+            "f7" => vk = VK_F7.0 as u32,
             "f8" => vk = VK_F8.0 as u32,
             "f9" => vk = VK_F9.0 as u32,
+            "f10" => vk = VK_F10.0 as u32,
+            "f11" => vk = VK_F11.0 as u32,
+            "f12" => vk = VK_F12.0 as u32,
             s if s.len() == 1 => {
                 let b = s.as_bytes()[0].to_ascii_uppercase();
                 if b.is_ascii_alphanumeric() {
@@ -237,7 +249,8 @@ impl Platform for WindowsPlatform {
             {
                 let cur = GetWindowLongW(hwnd, GWL_EXSTYLE);
                 let extra = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST).0 as i32;
-                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, cur | extra);
+                let cleaned = (cur & !(WS_EX_APPWINDOW.0 as i32)) | extra;
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, cleaned);
                 let _ = SetWindowPos(
                     hwnd,
                     Some(HWND_TOPMOST),
